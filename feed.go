@@ -234,7 +234,7 @@ func orderFor(a Event) (Question, bool) {
 			Prompt:  "Что было раньше?",
 			Options: options,
 			Correct: correct,
-			Info:    fmt.Sprintf("%s: %s. %s: %s.", a.Title, a.DateLabel, b.Title, b.DateLabel),
+			Info:    sentence(a.Title+": "+a.DateLabel) + " " + sentence(b.Title+": "+b.DateLabel),
 		}, true
 	}
 	return Question{}, false
@@ -342,20 +342,34 @@ func feedNext(w http.ResponseWriter, r *http.Request) {
 		dbFail(w, err)
 		return
 	}
+	// Тип карточки выбираем случайно, но только из тех, что подходят к событию.
+	// Доли: правитель 10%, деятель 10%, «что раньше» 20%, год 25%, место 15%, остальное — век.
 	var q Question
 	ok := false
 	switch n := mrand.Intn(100); {
-	case n < 12 && len(reigns) >= 4: // иногда «Кто правил?» — для разнообразия
+	case n < 10:
 		q, ok = rulerQ(map[string]bool{})
-	case n < 55:
+	case n < 20:
+		q, ok = personQ(map[string]bool{})
+	case n < 40:
+		q, ok = orderFor(e)
+	case n < 65 && yearOK(e):
+		q, ok = yearFor(e), true
+	case n < 80 && placeOK(e):
+		q, ok = placeFor(e)
+	}
+	if !ok && yearHidden(e) {
+		q, ok = centuryFor(e), true
+	}
+	if !ok { // год написан в названии: век спрашивать бессмысленно, спросим «что раньше»
 		q, ok = orderFor(e)
 	}
-	events := []string{e.ID}
 	if !ok {
 		q = centuryFor(e)
 	}
-	if q.Type == "ruler" {
-		events = []string{} // правители не входят в прогресс дат
+	events := []string{e.ID}
+	if q.Type == "ruler" || q.Type == "person" {
+		events = []string{} // правители и деятели не входят в прогресс дат
 	}
 
 	id := secret()
@@ -367,7 +381,7 @@ func feedNext(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	card := map[string]any{"id": id, "type": q.Type, "text": q.Prompt, "options": q.Options}
-	if q.Type != "ruler" {
+	if q.Type != "ruler" && q.Type != "person" {
 		card["title"] = e.Title
 		card["image"] = eventImage[e.ID]
 		card["ent100"] = contains(ent100, e.ID)
@@ -396,6 +410,13 @@ func feedAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if in.Pick < 0 || in.Pick > 3 {
+		http.Error(w, "pick: номер варианта от 0 до 3", http.StatusBadRequest) // 400
+		return
+	}
+	if !knownUser(ctx, w, in.Token) { // без токена или с чужим: 403, как в /api/feed/next
+		return
+	}
 	var res map[string]any
 	errAnswered := errors.New("answered")
 
@@ -407,6 +428,7 @@ func feedAnswer(w http.ResponseWriter, r *http.Request) {
 		err := tx.QueryRow(ctx, `
 			UPDATE feed_cards SET pick = $3, answered_at = now()
 			WHERE id = $1 AND token = $2 AND answered_at IS NULL
+			  AND $3 < cardinality(options)            -- в «Что было раньше?» всего 2 варианта
 			RETURNING correct, info, type, event_ids`, in.Card, in.Token, in.Pick).
 			Scan(&correctPick, &info, &typ, &events)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -510,7 +532,7 @@ func feedAnswer(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if errors.Is(err, errAnswered) {
-		http.Error(w, "на эту карточку уже ответили или её нет", http.StatusConflict) // 409
+		http.Error(w, "на эту карточку уже ответили, её нет или такого варианта нет", http.StatusConflict) // 409
 		return
 	}
 	if err != nil {

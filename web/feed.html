@@ -106,7 +106,9 @@
     render(current);
   }
 
-  const TAGS = { order: 'Хронология', century: 'Какой век?', ruler: 'Правители' };
+  const TAGS = { order: 'Хронология', century: 'Какой век?', ruler: 'Правители',
+                 year: 'Какой год?', place: 'Где это было?', person: 'Деятели' };
+  const TITLE_ONLY = ['century', 'year', 'place']; // вопрос уже написан в теге, крупно — только событие
 
   function render(card) {
     answered = false;
@@ -123,7 +125,7 @@
     tag.textContent = (TAGS[card.type] || '') + (card.ent100 ? ' · ★ 100 дат ЕНТ' : '');
     const q = document.createElement('h1');
     q.className = 'q';
-    q.textContent = card.type === 'century' ? card.title : card.text;
+    q.textContent = TITLE_ONLY.includes(card.type) ? card.title : card.text;
     const opts = document.createElement('div');
     opts.className = 'opts';
     card.options.forEach((text, i) => {

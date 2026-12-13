@@ -23,9 +23,11 @@ import (
 	mrand "math/rand"
 	"net/http"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -38,13 +40,47 @@ const (
 
 // ---------- данные для вопросов ----------
 
-// flexInt читает число, даже если в JSON оно записано строкой или его нет.
+// flexInt читает число, как бы его ни записали в JSON: 870, "870", "ок. 870", "530 до н.э.", null.
+// Если числа нет совсем, остаётся 0, и такая запись просто не пойдёт в вопросы.
 type flexInt int
+
+var firstNumber = regexp.MustCompile(`-?\d+`)
 
 func (f *flexInt) UnmarshalJSON(b []byte) error {
 	s := strings.Trim(string(b), `"`)
 	if v, err := strconv.ParseFloat(s, 64); err == nil {
 		*f = flexInt(v)
+		return nil
+	}
+	if m := firstNumber.FindString(s); m != "" {
+		v, _ := strconv.Atoi(m)
+		low := strings.ToLower(s)
+		if v > 0 && (strings.Contains(low, "до н") || strings.Contains(low, "bc")) {
+			v = -v // «530 до н.э.» -> -530
+		}
+		*f = flexInt(v)
+	}
+	return nil
+}
+
+// flexInts читает список номеров: [3, 12], ["3", "12"], "3, 12" или просто 12.
+// Без него одна запись вида "ent_topics": "12" ломала бы чтение всего файла.
+type flexInts []flexInt
+
+func (f *flexInts) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if strings.HasPrefix(s, "[") {
+		var list []flexInt
+		if err := json.Unmarshal(b, &list); err != nil {
+			return err
+		}
+		*f = list
+		return nil
+	}
+	*f = nil
+	for _, m := range firstNumber.FindAllString(strings.Trim(s, `"`), -1) {
+		v, _ := strconv.Atoi(m)
+		*f = append(*f, flexInt(v))
 	}
 	return nil
 }
@@ -62,26 +98,26 @@ func (f *flexStr) UnmarshalJSON(b []byte) error {
 
 // Reign — кто, где и когда правил (data/reigns.json).
 type Reign struct {
-	PersonID  flexStr   `json:"person_id"`
-	Person    string    `json:"person"`
-	StateID   flexStr   `json:"state_id"`
-	State     string    `json:"state"`
-	Title     string    `json:"title"`
-	Start     flexInt   `json:"start"`
-	End       flexInt   `json:"end"`
-	Subject   string    `json:"subject"`
-	EntTopics []flexInt `json:"ent_topics"`
+	PersonID  flexStr  `json:"person_id"`
+	Person    string   `json:"person"`
+	StateID   flexStr  `json:"state_id"`
+	State     string   `json:"state"`
+	Title     string   `json:"title"`
+	Start     flexInt  `json:"start"`
+	End       flexInt  `json:"end"`
+	Subject   string   `json:"subject"`
+	EntTopics flexInts `json:"ent_topics"`
 }
 
 // Person — исторический деятель (data/people.json).
 type Person struct {
-	Name      string    `json:"name"`
-	Role      string    `json:"role"`
-	Born      flexInt   `json:"born"`
-	Died      flexInt   `json:"died"`
-	Approx    bool      `json:"life_is_approximate"`
-	Subject   string    `json:"subject"`
-	EntTopics []flexInt `json:"ent_topics"`
+	Name      string   `json:"name"`
+	Role      string   `json:"role"`
+	Born      flexInt  `json:"born"`
+	Died      flexInt  `json:"died"`
+	Approx    bool     `json:"life_is_approximate"`
+	Subject   string   `json:"subject"`
+	EntTopics flexInts `json:"ent_topics"`
 }
 
 var (
@@ -89,6 +125,7 @@ var (
 	topicNames  = map[string]string{}   // "kz:12" -> название темы
 	reigns      []Reign                 // правления для вопроса «Кто правил?»
 	people      []Person                // деятели для вопроса «Кто это?»
+	placedSet   = map[string]bool{}     // id событий из placed (игра с картой): для вопроса «Где это было?»
 )
 
 // readJSON читает файл из папки data. Если файла нет, возвращает false:
@@ -106,6 +143,27 @@ func readJSON(name string, v any) bool {
 	return true
 }
 
+// explainZero печатает, какие поля на самом деле есть в первой записи файла.
+// Если в логе вышел 0, сравни этот список с тегами `json:"..."` в структурах выше.
+func explainZero(what, name string, need ...string) {
+	raw, err := os.ReadFile("data/" + name)
+	if err != nil {
+		return // про отсутствие файла readJSON уже написал
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(raw, &rows); err != nil || len(rows) == 0 {
+		log.Printf("батл: %s = 0: data/%s не список записей", what, name)
+		return
+	}
+	keys := []string{}
+	for k, v := range rows[0] {
+		keys = append(keys, fmt.Sprintf("%s=%v", k, v))
+	}
+	sort.Strings(keys)
+	log.Printf("батл: %s = 0. Нужны поля %v. Первая запись data/%s: %s",
+		what, need, name, strings.Join(keys, ", "))
+}
+
 func topicKeys(subject string, nums []flexInt) []string {
 	if subject == "" {
 		subject = "kz"
@@ -119,11 +177,11 @@ func topicKeys(subject string, nums []flexInt) []string {
 
 func loadBattleData() {
 	var events []struct {
-		ID        string    `json:"id"`
-		Subject   string    `json:"subject"`
-		EntTopics []flexInt `json:"ent_topics"`
-		Image     flexStr   `json:"image"`
-		InEnt100  flexBool  `json:"in_ent_100"`
+		ID        string   `json:"id"`
+		Subject   string   `json:"subject"`
+		EntTopics flexInts `json:"ent_topics"`
+		Image     flexStr  `json:"image"`
+		InEnt100  flexBool `json:"in_ent_100"`
 	}
 	readJSON("events.json", &events)
 	for _, e := range events {
@@ -146,13 +204,38 @@ func loadBattleData() {
 		topicNames[topicKeys(t.Subject, []flexInt{t.N})[0]] = t.Name
 	}
 
+	// В reigns.json нет тем ЕНТ и subject. Берём их у государства: state_id ведёт в states.json.
+	// Без этого вопросы «Кто правил?» не попадали в отчёт для учителя.
+	var states []struct {
+		ID        string   `json:"id"`
+		Subject   string   `json:"subject"`
+		EntTopics flexInts `json:"ent_topics"`
+	}
+	readJSON("states.json", &states)
+	stateTopics := map[string][]flexInt{}
+	stateSubject := map[string]string{}
+	for _, st := range states {
+		stateTopics[st.ID] = st.EntTopics
+		stateSubject[st.ID] = st.Subject
+	}
+
 	var all []Reign
 	readJSON("reigns.json", &all)
 	for _, r := range all {
 		if r.Person != "" && r.State != "" && r.End >= r.Start && r.Start != 0 {
+			if len(r.EntTopics) == 0 {
+				r.EntTopics = stateTopics[string(r.StateID)]
+			}
+			if r.Subject == "" {
+				r.Subject = stateSubject[string(r.StateID)]
+			}
 			reigns = append(reigns, r)
 		}
 	}
+	for _, e := range placed {
+		placedSet[e.ID] = true
+	}
+
 	var allPeople []Person
 	readJSON("people.json", &allPeople)
 	for _, p := range allPeople {
@@ -164,6 +247,18 @@ func loadBattleData() {
 	}
 	log.Printf("батл: тем ЕНТ: %d, правлений: %d, дат из ЕНТ-100: %d, деятелей: %d",
 		len(topicNames), len(reigns), len(ent100), len(people))
+	if len(topicNames) == 0 {
+		explainZero("тем ЕНТ", "topics.json", "subject", "n", "name")
+	}
+	if len(reigns) == 0 {
+		explainZero("правлений", "reigns.json", "person", "state", "start", "end")
+	}
+	if len(ent100) == 0 {
+		explainZero("дат из ЕНТ-100", "events.json", "in_ent_100", "ent_topics")
+	}
+	if len(people) == 0 {
+		explainZero("деятелей", "people.json", "name", "role", "born", "died")
+	}
 }
 
 // ---------- вопросы ----------
@@ -184,6 +279,14 @@ func fmtYear(y int) string {
 		return fmt.Sprintf("%d до н.э.", -y)
 	}
 	return strconv.Itoa(y)
+}
+
+// yearPhrase: «1841 год», «530 год до н.э.»
+func yearPhrase(y int) string {
+	if y < 0 {
+		return fmt.Sprintf("%d год до н.э.", -y)
+	}
+	return fmt.Sprintf("%d год", y)
 }
 
 // century: 1453 -> 15, -530 -> -6 (шестой век до н.э.)
@@ -355,7 +458,9 @@ func rulerQ(used map[string]bool) (Question, bool) {
 				ruledThen[o.Person] = true
 			}
 		}
-		same, other := []string{}, []string{}
+		// Потом правители других государств, которые жили не дальше 150 лет от этого года:
+		// к Хулагу в варианты лучше пойдёт Хубилай, чем Рузвельт.
+		same, near, other := []string{}, []string{}, []string{}
 		seen := map[string]bool{r.Person: true}
 		for _, i := range mrand.Perm(len(reigns)) {
 			o := reigns[i]
@@ -363,13 +468,16 @@ func rulerQ(used map[string]bool) (Question, bool) {
 				continue
 			}
 			seen[o.Person] = true
-			if o.State == r.State {
+			switch {
+			case o.State == r.State:
 				same = append(same, o.Person)
-			} else {
+			case abs(int(o.Start)-year) <= 150:
+				near = append(near, o.Person)
+			default:
 				other = append(other, o.Person)
 			}
 		}
-		wrong := append(same, other...)
+		wrong := append(append(same, near...), other...)
 		if len(wrong) < 3 {
 			continue
 		}
@@ -381,7 +489,7 @@ func rulerQ(used map[string]bool) (Question, bool) {
 		}
 		return Question{
 			Type:    "ruler",
-			Prompt:  fmt.Sprintf("Кто правил: %s, %s год?", r.State, fmtYear(year)),
+			Prompt:  fmt.Sprintf("Кто правил: %s, %s?", r.State, yearPhrase(year)),
 			Options: options,
 			Correct: correct,
 			Info:    fmt.Sprintf("%s: %s, годы правления %s–%s.", r.State, who, fmtYear(int(r.Start)), fmtYear(int(r.End))),
@@ -389,6 +497,32 @@ func rulerQ(used map[string]bool) (Question, bool) {
 		}, true
 	}
 	return Question{}, false
+}
+
+// yearOK: про это событие можно спросить точный год. Год должен быть один (не «1836–1838»)
+// и не должен стоять в самом названии («Восстание 1916 года»).
+func yearOK(e Event) bool {
+	return e.Year != 0 && e.Start == e.End && yearHidden(e)
+}
+
+// placeOK: про это событие можно спросить место. Оно есть в игре с картой
+// и место не написано в названии: «Осада Отрара» -> «Отрар» слишком просто.
+func placeOK(e Event) bool {
+	return placedSet[e.ID] && !placeShown(e.Title, e.Place)
+}
+
+// placeShown: есть ли в названии события хоть одно имя места. В данных место пишется
+// с прежними названиями: «Алматы (Верный, Алма-Ата)», «Астана (Акмола, Целиноград)».
+// Поэтому проверяем каждое слово: «В Алма-Ате…» и «освоение целинных земель» тоже выдают ответ.
+func placeShown(title, place string) bool {
+	for _, w := range strings.FieldsFunc(place, func(r rune) bool {
+		return !unicode.IsLetter(r) && r != '-'
+	}) {
+		if len([]rune(w)) >= 4 && mentions(title, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // «В каком году?»: дата из ста главных дат ЕНТ и четыре года на выбор.
@@ -402,22 +536,31 @@ func yearQ(used map[string]bool) (Question, bool) {
 	if len(pool) < 4 {
 		pool = dated // в наборе нет отметок ЕНТ-100: берём любые даты
 	}
-	e, ok := pickFrom(pool, used, yearHidden)
+	e, ok := pickFrom(pool, used, yearOK)
 	if !ok {
 		return Question{}, false
 	}
-	// Неверные варианты: годы других событий не дальше 60 лет, чтобы не угадать по эпохе.
+	return yearFor(e), true
+}
+
+// yearFor строит вопрос «В каком году?» про заданное событие. Его же берёт лента (feed.go).
+func yearFor(e Event) Question {
+	// Неверные варианты: годы других событий той же истории (kz или world) не дальше 60 лет,
+	// чтобы не угадать по эпохе.
 	seen := map[int]bool{e.Year: true}
 	years := []int{e.Year}
-	for _, i := range mrand.Perm(len(dated)) {
-		y := dated[i].Year
-		if !seen[y] && abs(y-e.Year) <= 60 {
-			seen[y] = true
-			years = append(years, y)
-			if len(years) == 4 {
-				break
-			}
+	near := []int{}
+	for _, o := range byID {
+		if o.Subject == e.Subject && o.Start == o.End && !seen[o.Year] && abs(o.Year-e.Year) <= 60 {
+			seen[o.Year] = true
+			near = append(near, o.Year)
 		}
+	}
+	for _, i := range mrand.Perm(len(near)) {
+		if len(years) == 4 {
+			break
+		}
+		years = append(years, near[i])
 	}
 	// Если соседних дат мало, добираем близкие годы.
 	for _, d := range mrand.Perm(6) {
@@ -442,21 +585,25 @@ func yearQ(used map[string]bool) (Question, bool) {
 		Correct: correct,
 		Info:    strings.TrimSpace(sentence(e.Title+": "+e.DateLabel) + " " + sentence(e.Text)),
 		Topics:  eventTopics[e.ID],
-	}, true
+	}
 }
 
 // «Где это было?»: событие и четыре места на выбор. Берём те же события, что в игре с картой.
 func placeQ(used map[string]bool) (Question, bool) {
-	// Место не должно быть написано в названии: «Осада Отрара» -> «Отрар» слишком просто.
-	e, ok := pickFrom(placed, used, func(e Event) bool { return !mentions(e.Title, e.Place) })
+	e, ok := pickFrom(placed, used, placeOK)
 	if !ok {
 		return Question{}, false
 	}
+	return placeFor(e)
+}
+
+// placeFor строит вопрос «Где это было?» про заданное событие. Его же берёт лента (feed.go).
+func placeFor(e Event) (Question, bool) {
 	options := []string{e.Place}
 	seen := map[string]bool{e.Place: true}
 	for _, i := range mrand.Perm(len(placed)) {
 		p := placed[i].Place
-		if !seen[p] && !mentions(e.Title, p) {
+		if !seen[p] && !placeShown(e.Title, p) {
 			seen[p] = true
 			options = append(options, p)
 			if len(options) == 4 {
@@ -490,6 +637,9 @@ func capitalize(s string) string {
 // lifeYears пишет годы жизни: «1845–1904», для приблизительных «около 870–950».
 func lifeYears(p Person) string {
 	s := fmtYear(int(p.Born)) + "–" + fmtYear(int(p.Died))
+	if p.Born < 0 && p.Died < 0 { // «600 до н.э.–530 до н.э.» -> «600–530 до н.э.»
+		s = fmt.Sprintf("%d–%d до н.э.", -p.Born, -p.Died)
+	}
 	if p.Approx {
 		s = "около " + s
 	}
@@ -508,19 +658,25 @@ func personQ(used map[string]bool) (Question, bool) {
 		}
 		used["person:"+p.Name] = true
 		// Неверные варианты: сначала современники (рождены не дальше 150 лет), так труднее.
-		near, far := []string{}, []string{}
+		// Неверные варианты по порядку: современники из той же истории (kz или world),
+		// потом остальные из той же истории, потом современники из другой, потом все.
+		// Иначе к Данте в варианты попадают казахские ханы, и ответ очевиден.
+		tiers := [4][]string{}
 		for _, i := range mrand.Perm(len(people)) {
 			o := people[i]
 			if o.Name == p.Name {
 				continue
 			}
-			if abs(int(o.Born-p.Born)) <= 150 {
-				near = append(near, o.Name)
-			} else {
-				far = append(far, o.Name)
+			tier := 0
+			if o.Subject != p.Subject {
+				tier = 2
 			}
+			if abs(int(o.Born-p.Born)) > 150 {
+				tier++
+			}
+			tiers[tier] = append(tiers[tier], o.Name)
 		}
-		wrong := append(near, far...)
+		wrong := append(append(append(tiers[0], tiers[1]...), tiers[2]...), tiers[3]...)
 		options, correct := shuffle([]string{p.Name, wrong[0], wrong[1], wrong[2]}, 0)
 		return Question{
 			Type:    "person",
