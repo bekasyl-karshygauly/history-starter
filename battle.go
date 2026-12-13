@@ -110,10 +110,18 @@ func loadBattleData() {
 		ID        string    `json:"id"`
 		Subject   string    `json:"subject"`
 		EntTopics []flexInt `json:"ent_topics"`
+		Image     flexStr   `json:"image"`
+		InEnt100  flexBool  `json:"in_ent_100"`
 	}
 	readJSON("events.json", &events)
 	for _, e := range events {
 		eventTopics[e.ID] = topicKeys(e.Subject, e.EntTopics)
+		if e.Image != "" {
+			eventImage[e.ID] = string(e.Image)
+		}
+		if e.InEnt100 {
+			ent100 = append(ent100, e.ID)
+		}
 	}
 
 	var topics []struct {
@@ -242,6 +250,11 @@ func centuryQ(used map[string]bool) (Question, bool) {
 	if !ok {
 		return Question{}, false
 	}
+	return centuryFor(e), true
+}
+
+// centuryFor строит вопрос «В каком веке?» про заданное событие. Его же берёт лента (feed.go).
+func centuryFor(e Event) Question {
 	c := century(e.Year)
 	options := []string{centuryLabel(c)}
 	for _, d := range mrand.Perm(6) { // соседние века: -3..+3 без нуля
@@ -267,7 +280,7 @@ func centuryQ(used map[string]bool) (Question, bool) {
 		Correct: correct,
 		Info:    info,
 		Topics:  eventTopics[e.ID],
-	}, true
+	}
 }
 
 // «Кто правил?»: государство и год, четыре правителя на выбор.

@@ -331,6 +331,9 @@ func main() {
 	if err = setupBattle(ctx); err != nil { // «Тарих Батл»: battle.go
 		log.Fatal("не получилось подготовить батл: ", err)
 	}
+	if err = setupFeed(ctx); err != nil { // «Лента»: feed.go
+		log.Fatal("не получилось подготовить ленту: ", err)
+	}
 
 	http.HandleFunc("/api/order/question", orderQuestion)
 	http.HandleFunc("/api/order/answer", orderAnswer)

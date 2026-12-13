@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101014">
+<title>Лента: история за 15 секунд</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  /* Лента живёт на тёмном фоне во весь экран, как короткие видео. */
+  body.feed { background: #101014; color: #f4f4f6; overflow: hidden; height: 100dvh; overscroll-behavior: none; }
+  .top { position: fixed; inset: 0 0 auto 0; z-index: 5; padding: max(10px, env(safe-area-inset-top)) 14px 8px;
+         display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center;
+         background: linear-gradient(#101014 70%, transparent); }
+  .top a { color: #f4f4f6; text-decoration: none; font-size: 22px; }
+  .pill { display: inline-flex; align-items: center; gap: 4px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .pill.cold { opacity: 0.45; filter: grayscale(1); }
+  .lvl { font-size: 13px; color: #a9a9b6; }
+  .bar { height: 6px; border-radius: 3px; background: #2a2a33; overflow: hidden; margin-top: 4px; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width 0.5s; }
+  .bar.blue i { background: #5b74ff; }
+
+  .stage { position: fixed; inset: 0; display: grid; place-items: center; padding: 84px 16px 24px; }
+  .card { width: 100%; max-width: 520px; max-height: 100%; overflow: auto; display: grid; gap: 14px;
+          transition: transform 0.35s cubic-bezier(.2,.8,.2,1), opacity 0.35s; }
+  .card.out { transform: translateY(-110%); opacity: 0; }
+  .card.in { transform: translateY(60%); opacity: 0; }
+  .pic { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; background: #1d1d24; }
+  .tag { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--gold); }
+  .q { font-size: clamp(24px, 6.5vw, 32px); line-height: 1.15; font-weight: 800; letter-spacing: -0.02em; margin: 0; }
+  .opts { display: grid; gap: 10px; }
+  .opt { width: 100%; padding: 16px; border-radius: 14px; border: 2px solid #34343f; background: #1b1b22; color: inherit;
+         font-weight: 700; text-align: left; cursor: pointer; transition: transform 0.08s, background 0.2s, border-color 0.2s; }
+  .opt:active { transform: scale(0.98); }
+  .opt.right { border-color: var(--ok); background: #123a24; }
+  .opt.wrong { border-color: var(--bad); background: #43191a; animation: shake 0.35s; }
+  .opt[disabled] { cursor: default; }
+  .info { color: #c9c9d3; font-size: 16px; }
+  .hint { text-align: center; color: #8a8a96; font-size: 14px; animation: bob 1.4s infinite; }
+
+  .combo { position: fixed; right: 14px; top: 78px; z-index: 6; font-weight: 900; font-size: 18px; padding: 6px 12px;
+           border-radius: 999px; background: #2b44e7; transform: scale(0); transition: transform 0.25s; }
+  .combo.on { transform: scale(1); }
+  .combo.x3 { background: linear-gradient(90deg, #ff5f45, #e6bf63); }
+  .pop { position: fixed; left: 50%; top: 45%; z-index: 7; font-size: 44px; font-weight: 900; color: var(--gold);
+         pointer-events: none; animation: rise 0.9s forwards; }
+  .toast { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); z-index: 8; transform: translateX(-50%);
+           width: min(92vw, 480px); padding: 14px 16px; border-radius: 14px; background: #f4f4f6; color: #101014;
+           font-weight: 800; text-align: center; animation: pop 0.3s; }
+  .goal { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; padding: 24px; background: rgba(16,16,20,0.94); text-align: center; }
+  .goal .btn { margin-top: 10px; text-align: center; }
+  .burst { position: fixed; z-index: 7; font-size: 26px; pointer-events: none; animation: fly 1s ease-out forwards; }
+
+  @keyframes rise { from { transform: translate(-50%, 0) scale(0.6); opacity: 1; } to { transform: translate(-50%, -120px) scale(1.2); opacity: 0; } }
+  @keyframes shake { 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+  @keyframes bob { 50% { transform: translateY(-5px); } }
+  @keyframes pop { from { transform: translateX(-50%) scale(0.8); opacity: 0; } }
+  @keyframes fly { to { transform: translate(var(--dx), var(--dy)) rotate(var(--r)); opacity: 0; } }
+</style>
+<body class="feed">
+<div class="top">
+  <a href="/" aria-label="На главную">←</a>
+  <div>
+    <div class="lvl"><span id="lvl">Уровень 1</span> · <span id="xp">0</span> очков</div>
+    <div class="bar"><i id="lvlbar"></i></div>
+    <div class="lvl" style="margin-top:6px">100 дат ЕНТ: <b id="ent">0</b> / <span id="entTotal">100</span></div>
+    <div class="bar blue"><i id="entbar"></i></div>
+  </div>
+  <span class="pill" id="streak" title="Дней подряд">🔥 0</span>
+</div>
+<div class="combo" id="combo">×2</div>
+
+<div class="stage"><div class="card" id="card"><p class="muted">Загружаю ленту…</p></div></div>
+
+<script src="app.js"></script>
+<script>
+  requireName();
+  const $ = (id) => document.getElementById(id);
+  let token = localStorage.getItem('feed.token') || '';
+  let current = null;    // карточка на экране
+  let preloaded = null;  // следующая карточка, загруженная заранее
+  let answered = false;
+  let goalShown = false;
+
+  function showProfile(p) {
+    $('lvl').textContent = 'Уровень ' + p.level;
+    $('xp').textContent = p.xp;
+    $('lvlbar').style.width = (100 * p.level_xp / p.level_need) + '%';
+    $('ent').textContent = p.ent100;
+    $('entTotal').textContent = p.ent100_total;
+    $('entbar').style.width = p.ent100_total ? (100 * p.ent100 / p.ent100_total) + '%' : '0';
+    const s = $('streak');
+    s.textContent = '🔥 ' + p.streak;
+    s.classList.toggle('cold', !p.streak_alive); // серый огонь: сегодня ещё не занимался
+    const c = $('combo');
+    c.textContent = '×' + p.multiplier + ' · ' + p.combo + ' подряд';
+    c.classList.toggle('on', p.combo >= 3);
+    c.classList.toggle('x3', p.multiplier >= 3);
+  }
+
+  async function start() {
+    const res = await postJSON('/api/feed/hello', { token, name: playerName() });
+    token = res.token;
+    localStorage.setItem('feed.token', token);
+    showProfile(res.profile);
+    current = await getJSON('/api/feed/next?token=' + token);
+    render(current);
+  }
+
+  const TAGS = { order: 'Хронология', century: 'Какой век?', ruler: 'Правители' };
+
+  function render(card) {
+    answered = false;
+    const box = $('card');
+    box.textContent = '';
+    if (card.image) {
+      const img = document.createElement('img');
+      img.className = 'pic'; img.src = card.image; img.alt = card.title || '';
+      img.onerror = () => img.remove();
+      box.append(img);
+    }
+    const tag = document.createElement('div');
+    tag.className = 'tag';
+    tag.textContent = (TAGS[card.type] || '') + (card.ent100 ? ' · ★ 100 дат ЕНТ' : '');
+    const q = document.createElement('h1');
+    q.className = 'q';
+    q.textContent = card.type === 'century' ? card.title : card.text;
+    const opts = document.createElement('div');
+    opts.className = 'opts';
+    card.options.forEach((text, i) => {
+      const b = document.createElement('button');
+      b.className = 'opt'; b.textContent = text; // textContent: текст с сервера не станет кодом
+      b.onclick = () => answer(i);
+      opts.append(b);
+    });
+    box.append(tag, q, opts);
+  }
+
+  async function answer(pick) {
+    if (answered) return;
+    answered = true;
+    const buttons = [...document.querySelectorAll('.opt')];
+    buttons.forEach((b) => (b.disabled = true));
+    // Следующую карточку грузим сразу, пока человек читает пояснение: свайп будет мгновенным.
+    const next = getJSON('/api/feed/next?token=' + token).then((c) => (preloaded = c)).catch(() => {});
+    let res;
+    try {
+      res = await postJSON('/api/feed/answer', { token, card: current.id, pick });
+    } catch (e) {
+      answered = false; buttons.forEach((b) => (b.disabled = false)); return;
+    }
+    buttons[res.right_pick].classList.add('right');
+    if (!res.correct) buttons[pick].classList.add('wrong');
+    if (navigator.vibrate) navigator.vibrate(res.correct ? 30 : [60, 40, 60]);
+    if (res.correct) popPoints(res.points);
+    showProfile(res.profile);
+    if (res.milestone) { toast(res.milestone); burst(); }
+
+    const info = document.createElement('p');
+    info.className = 'info'; info.textContent = res.info;
+    const hint = document.createElement('p');
+    hint.className = 'hint'; hint.textContent = '↑ свайпни вверх или нажми';
+    $('card').append(info, hint);
+
+    if (res.goal_done && !goalShown) { goalShown = true; setTimeout(showGoal, 900); }
+    await next;
+  }
+
+  async function nextCard() {
+    if (!answered) return;
+    const box = $('card');
+    box.classList.add('out');
+    const card = preloaded || await getJSON('/api/feed/next?token=' + token);
+    preloaded = null;
+    setTimeout(() => {
+      current = card;
+      render(card);
+      box.classList.remove('out'); box.classList.add('in');
+      requestAnimationFrame(() => requestAnimationFrame(() => box.classList.remove('in')));
+    }, 250);
+  }
+
+  function popPoints(n) {
+    const el = document.createElement('div');
+    el.className = 'pop'; el.textContent = '+' + n;
+    document.body.append(el);
+    setTimeout(() => el.remove(), 900);
+  }
+
+  function burst() {
+    for (let i = 0; i < 18; i++) {
+      const el = document.createElement('div');
+      el.className = 'burst';
+      el.textContent = ['🔥', '⭐', '✨', '🏆'][i % 4];
+      el.style.left = '50%'; el.style.top = '45%';
+      el.style.setProperty('--dx', (Math.random() * 300 - 150) + 'px');
+      el.style.setProperty('--dy', (Math.random() * -300 - 40) + 'px');
+      el.style.setProperty('--r', (Math.random() * 360) + 'deg');
+      document.body.append(el);
+      setTimeout(() => el.remove(), 1000);
+    }
+  }
+
+  function toast(text) {
+    const el = document.createElement('div');
+    el.className = 'toast'; el.textContent = text;
+    document.body.append(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  // Дневная цель: честно говорим, что на сегодня хватит. Продолжить можно, но выбор за человеком.
+  function showGoal() {
+    const wrap = document.createElement('div');
+    wrap.className = 'goal';
+    const inner = document.createElement('div');
+    const h = document.createElement('h1'); h.textContent = '🎉 Дневная цель выполнена';
+    const p = document.createElement('p'); p.className = 'muted';
+    p.textContent = 'Серия дней сохранена. Мозгу нужен перерыв, чтобы даты закрепились: возвращайся завтра.';
+    const done = document.createElement('a'); done.className = 'btn primary'; done.href = '/'; done.textContent = 'На сегодня всё';
+    const more = document.createElement('button'); more.className = 'btn'; more.textContent = 'Ещё немного';
+    more.style.background = 'transparent'; more.style.color = '#f4f4f6'; more.style.borderColor = '#555';
+    more.onclick = () => wrap.remove();
+    inner.append(h, p, done, more);
+    wrap.append(inner);
+    document.body.append(wrap);
+    burst();
+  }
+
+  // Свайп вверх, колесо мыши, стрелка, пробел или нажатие на пустое место листают дальше.
+  let y0 = null;
+  addEventListener('touchstart', (e) => (y0 = e.touches[0].clientY), { passive: true });
+  addEventListener('touchend', (e) => {
+    if (y0 !== null && y0 - e.changedTouches[0].clientY > 60) nextCard();
+    y0 = null;
+  });
+  let wheelLock = false;
+  addEventListener('wheel', (e) => {
+    if (e.deltaY > 30 && !wheelLock) { wheelLock = true; nextCard(); setTimeout(() => (wheelLock = false), 600); }
+  });
+  addEventListener('keydown', (e) => { if (e.key === 'ArrowDown' || e.key === ' ' || e.key === 'Enter') nextCard(); });
+  $('card').addEventListener('click', (e) => { if (!e.target.closest('.opt')) nextCard(); });
+
+  start().catch((e) => { $('card').textContent = 'Не получилось загрузить ленту: ' + e.message; });
+</script>
+</body>
+</html>
