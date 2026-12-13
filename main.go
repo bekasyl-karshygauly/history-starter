@@ -328,6 +328,9 @@ func main() {
 	if err = createTables(ctx); err != nil {
 		log.Fatal("не получилось создать таблицы: ", err)
 	}
+	if err = setupBattle(ctx); err != nil { // «Тарих Батл»: battle.go
+		log.Fatal("не получилось подготовить батл: ", err)
+	}
 
 	http.HandleFunc("/api/order/question", orderQuestion)
 	http.HandleFunc("/api/order/answer", orderAnswer)
