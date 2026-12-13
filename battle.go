@@ -73,10 +73,22 @@ type Reign struct {
 	EntTopics []flexInt `json:"ent_topics"`
 }
 
+// Person — исторический деятель (data/people.json).
+type Person struct {
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	Born      flexInt   `json:"born"`
+	Died      flexInt   `json:"died"`
+	Approx    bool      `json:"life_is_approximate"`
+	Subject   string    `json:"subject"`
+	EntTopics []flexInt `json:"ent_topics"`
+}
+
 var (
 	eventTopics = map[string][]string{} // id события -> темы ЕНТ вида "kz:12"
 	topicNames  = map[string]string{}   // "kz:12" -> название темы
 	reigns      []Reign                 // правления для вопроса «Кто правил?»
+	people      []Person                // деятели для вопроса «Кто это?»
 )
 
 // readJSON читает файл из папки data. Если файла нет, возвращает false:
@@ -141,14 +153,24 @@ func loadBattleData() {
 			reigns = append(reigns, r)
 		}
 	}
-	log.Printf("батл: тем ЕНТ: %d, правлений для вопросов: %d", len(topicNames), len(reigns))
+	var allPeople []Person
+	readJSON("people.json", &allPeople)
+	for _, p := range allPeople {
+		// Нужны имя, чем известен и годы жизни; иначе вопрос не составить.
+		// Если имя написано в описании роли, ответ виден из вопроса: такого не берём.
+		if p.Name != "" && p.Role != "" && p.Born != 0 && p.Died >= p.Born && !mentions(p.Role, p.Name) {
+			people = append(people, p)
+		}
+	}
+	log.Printf("батл: тем ЕНТ: %d, правлений: %d, дат из ЕНТ-100: %d, деятелей: %d",
+		len(topicNames), len(reigns), len(ent100), len(people))
 }
 
 // ---------- вопросы ----------
 
 // Question — один вопрос комнаты. Correct и Info игрок увидит только после конца вопроса.
 type Question struct {
-	Type    string   // order, century, ruler
+	Type    string   // order, century, ruler, year, place, person
 	Prompt  string   // текст вопроса
 	Options []string // варианты ответа
 	Correct int      // номер правильного варианта
@@ -206,14 +228,46 @@ func shuffle(options []string, correct int) ([]string, int) {
 
 // pickEvent берёт событие с точным годом, которого ещё не было в этой комнате.
 func pickEvent(used map[string]bool) (Event, bool) {
+	return pickFrom(dated, used, nil)
+}
+
+// pickFrom берёт из списка событие, которого ещё не было в комнате и которое подходит под условие fits.
+func pickFrom(pool []Event, used map[string]bool, fits func(Event) bool) (Event, bool) {
+	if len(pool) == 0 {
+		return Event{}, false
+	}
 	for try := 0; try < 200; try++ {
-		e := dated[mrand.Intn(len(dated))]
-		if !used[e.ID] {
+		e := pool[mrand.Intn(len(pool))]
+		if !used[e.ID] && (fits == nil || fits(e)) {
 			used[e.ID] = true
 			return e, true
 		}
 	}
 	return Event{}, false
+}
+
+// yearHidden: в названии нет самого года. «Восстание 1916 года» спрашивать про год нечестно.
+func yearHidden(e Event) bool {
+	return !strings.Contains(e.Title, strconv.Itoa(abs(e.Year)))
+}
+
+// mentions проверяет, есть ли слово word в тексте text. Сравниваем начало слова
+// (первые 5 букв без учёта регистра), чтобы поймать и «Отрар», и «Осада Отрара».
+func mentions(text, word string) bool {
+	stem := []rune(strings.ToLower(strings.TrimSpace(word)))
+	if len(stem) > 5 {
+		stem = stem[:5]
+	}
+	return len(stem) >= 3 && strings.Contains(strings.ToLower(text), string(stem))
+}
+
+// sentence ставит точку в конце, если там ещё нет знака препинания: «1961 г.» остаётся как есть.
+func sentence(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || strings.ContainsAny(s[len(s)-1:], ".!?") {
+		return s
+	}
+	return s + "."
 }
 
 // «Что было раньше?»: два события, между ними не меньше 20 лет.
@@ -237,7 +291,7 @@ func orderQ(used map[string]bool) (Question, bool) {
 			Prompt:  "Что было раньше?",
 			Options: []string{a.Title, b.Title},
 			Correct: correct,
-			Info:    fmt.Sprintf("%s: %s. %s: %s.", a.Title, a.DateLabel, b.Title, b.DateLabel),
+			Info:    sentence(a.Title+": "+a.DateLabel) + " " + sentence(b.Title+": "+b.DateLabel),
 			Topics:  append(append([]string{}, eventTopics[a.ID]...), eventTopics[b.ID]...),
 		}, true
 	}
@@ -246,7 +300,7 @@ func orderQ(used map[string]bool) (Question, bool) {
 
 // «В каком веке?»: событие и четыре варианта века.
 func centuryQ(used map[string]bool) (Question, bool) {
-	e, ok := pickEvent(used)
+	e, ok := pickFrom(dated, used, yearHidden)
 	if !ok {
 		return Question{}, false
 	}
@@ -269,10 +323,7 @@ func centuryFor(e Event) Question {
 		}
 	}
 	options, correct := shuffle(options, 0)
-	info := fmt.Sprintf("%s, %s.", e.DateLabel, centuryLabel(c))
-	if e.Text != "" {
-		info += " " + e.Text
-	}
+	info := strings.TrimSpace(sentence(e.DateLabel+", "+centuryLabel(c)) + " " + sentence(e.Text))
 	return Question{
 		Type:    "century",
 		Prompt:  "В каком веке? " + e.Title,
@@ -340,10 +391,153 @@ func rulerQ(used map[string]bool) (Question, bool) {
 	return Question{}, false
 }
 
+// «В каком году?»: дата из ста главных дат ЕНТ и четыре года на выбор.
+func yearQ(used map[string]bool) (Question, bool) {
+	pool := []Event{}
+	for _, e := range dated {
+		if contains(ent100, e.ID) { // ent100 — список из feed.go
+			pool = append(pool, e)
+		}
+	}
+	if len(pool) < 4 {
+		pool = dated // в наборе нет отметок ЕНТ-100: берём любые даты
+	}
+	e, ok := pickFrom(pool, used, yearHidden)
+	if !ok {
+		return Question{}, false
+	}
+	// Неверные варианты: годы других событий не дальше 60 лет, чтобы не угадать по эпохе.
+	seen := map[int]bool{e.Year: true}
+	years := []int{e.Year}
+	for _, i := range mrand.Perm(len(dated)) {
+		y := dated[i].Year
+		if !seen[y] && abs(y-e.Year) <= 60 {
+			seen[y] = true
+			years = append(years, y)
+			if len(years) == 4 {
+				break
+			}
+		}
+	}
+	// Если соседних дат мало, добираем близкие годы.
+	for _, d := range mrand.Perm(6) {
+		if len(years) == 4 {
+			break
+		}
+		y := e.Year + []int{-10, -5, -3, 3, 5, 10}[d]
+		if !seen[y] && y != 0 && y <= 2025 {
+			seen[y] = true
+			years = append(years, y)
+		}
+	}
+	options := []string{}
+	for _, y := range years {
+		options = append(options, fmtYear(y))
+	}
+	options, correct := shuffle(options, 0)
+	return Question{
+		Type:    "year",
+		Prompt:  "В каком году? " + e.Title,
+		Options: options,
+		Correct: correct,
+		Info:    strings.TrimSpace(sentence(e.Title+": "+e.DateLabel) + " " + sentence(e.Text)),
+		Topics:  eventTopics[e.ID],
+	}, true
+}
+
+// «Где это было?»: событие и четыре места на выбор. Берём те же события, что в игре с картой.
+func placeQ(used map[string]bool) (Question, bool) {
+	// Место не должно быть написано в названии: «Осада Отрара» -> «Отрар» слишком просто.
+	e, ok := pickFrom(placed, used, func(e Event) bool { return !mentions(e.Title, e.Place) })
+	if !ok {
+		return Question{}, false
+	}
+	options := []string{e.Place}
+	seen := map[string]bool{e.Place: true}
+	for _, i := range mrand.Perm(len(placed)) {
+		p := placed[i].Place
+		if !seen[p] && !mentions(e.Title, p) {
+			seen[p] = true
+			options = append(options, p)
+			if len(options) == 4 {
+				break
+			}
+		}
+	}
+	if len(options) < 4 {
+		return Question{}, false // в наборе меньше четырёх разных мест
+	}
+	options, correct := shuffle(options, 0)
+	return Question{
+		Type:    "place",
+		Prompt:  "Где это было? " + e.Title,
+		Options: options,
+		Correct: correct,
+		Info:    strings.TrimSpace(sentence(e.Title+": "+e.Place+", "+e.DateLabel) + " " + sentence(e.Text)),
+		Topics:  eventTopics[e.ID],
+	}, true
+}
+
+// capitalize делает первую букву заглавной: «поэт» -> «Поэт».
+func capitalize(s string) string {
+	r := []rune(s)
+	if len(r) > 0 {
+		r[0] = []rune(strings.ToUpper(string(r[0])))[0]
+	}
+	return string(r)
+}
+
+// lifeYears пишет годы жизни: «1845–1904», для приблизительных «около 870–950».
+func lifeYears(p Person) string {
+	s := fmtYear(int(p.Born)) + "–" + fmtYear(int(p.Died))
+	if p.Approx {
+		s = "около " + s
+	}
+	return s
+}
+
+// «Кто это?»: чем известен человек и годы жизни, четыре имени на выбор.
+func personQ(used map[string]bool) (Question, bool) {
+	if len(people) < 4 {
+		return Question{}, false
+	}
+	for try := 0; try < 100; try++ {
+		p := people[mrand.Intn(len(people))]
+		if used["person:"+p.Name] {
+			continue
+		}
+		used["person:"+p.Name] = true
+		// Неверные варианты: сначала современники (рождены не дальше 150 лет), так труднее.
+		near, far := []string{}, []string{}
+		for _, i := range mrand.Perm(len(people)) {
+			o := people[i]
+			if o.Name == p.Name {
+				continue
+			}
+			if abs(int(o.Born-p.Born)) <= 150 {
+				near = append(near, o.Name)
+			} else {
+				far = append(far, o.Name)
+			}
+		}
+		wrong := append(near, far...)
+		options, correct := shuffle([]string{p.Name, wrong[0], wrong[1], wrong[2]}, 0)
+		return Question{
+			Type:    "person",
+			Prompt:  fmt.Sprintf("Кто это? %s, годы жизни: %s", capitalize(p.Role), lifeYears(p)),
+			Options: options,
+			Correct: correct,
+			Info:    sentence(fmt.Sprintf("%s (%s): %s", p.Name, lifeYears(p), p.Role)),
+			Topics:  topicKeys(p.Subject, p.EntTopics),
+		}, true
+	}
+	return Question{}, false
+}
+
 // makeQuestions собирает игру: типы вопросов идут по кругу,
 // а если для какого-то типа нет данных, его место занимает другой.
 func makeQuestions(count int) []Question {
-	makers := []func(map[string]bool) (Question, bool){orderQ, centuryQ, rulerQ}
+	makers := []func(map[string]bool) (Question, bool){orderQ, yearQ, placeQ, centuryQ, rulerQ, personQ}
 	used := map[string]bool{}
 	list := []Question{}
 	for i := 0; len(list) < count && i < count*5; i++ {
@@ -673,6 +867,7 @@ func roomAnswer(w http.ResponseWriter, r *http.Request) {
 			JOIN room_questions qq ON qq.room = r.code AND qq.n = r.q_num
 			JOIN room_players p ON p.room = r.code AND p.token = $2
 			WHERE r.code = $1 AND r.q_num = $3 AND r.phase = 'question'
+			  AND $4 < cardinality(qq.options)              -- в «Что было раньше?» всего 2 варианта
 			  AND now() < r.q_started_at + make_interval(secs => $5)
 		), ins AS (
 			INSERT INTO room_answers (room, n, player, pick, correct, points, ms)
@@ -690,7 +885,7 @@ func roomAnswer(w http.ResponseWriter, r *http.Request) {
 		in.Room, in.Token, in.N, in.Pick,
 		float64(questionSeconds+graceSeconds), float64(questionSeconds)).Scan(&points)
 	if errors.Is(err, pgx.ErrNoRows) {
-		http.Error(w, "ответ не принят: время вышло, ответ уже был или игрок не в комнате", http.StatusConflict) // 409
+		http.Error(w, "ответ не принят: время вышло, ответ уже был, игрок не в комнате или такого варианта нет", http.StatusConflict) // 409
 		return
 	}
 	if err != nil {
