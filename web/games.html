@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тарих: история Казахстана к ЕНТ</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+<header><a href="/">Тарих</a><span id="who"></span></header>
+<main>
+  <div class="kicker">Выбери режим</div>
+  <h1>Во что сыграем?</h1>
+  <p class="muted">Имя нужно, чтобы очки и серия дней сохранялись.</p>
+
+  <h2>Как тебя зовут</h2>
+  <input id="name" type="text" maxlength="24" placeholder="Имя для таблицы лидеров" autocomplete="off">
+
+  <h2>Режимы</h2>
+  <div class="stack">
+    <a class="btn card primary-card" href="feed.html">🔥 Лента<small>История за 15 секунд: свайпай карточки, собирай комбо и серию дней, учи 100 главных дат ЕНТ.</small></a>
+    <a class="btn card" href="daily.html">📅 Дата дня<small>Одно событие в день для всех. Угадай год за 6 попыток и поделись результатом с друзьями.</small></a>
+    <a class="btn card" href="host.html">⚔️ Тарих Батл<small>Игра для всего класса: вопрос на большом экране, ответы с телефонов по QR-коду. Для учителя — отчёт по темам ЕНТ.</small></a>
+    <a class="btn card" href="order.html">Что было раньше?<small>Два события. Выбери то, что случилось раньше. 10 очков за верный ответ.</small></a>
+    <a class="btn card" href="map.html">Угадай где<small>Событие без подсказок. Поставь точку на карте. До 100 очков за точность.</small></a>
+  </div>
+
+  <h2 id="leaders">Таблица лидеров</h2>
+  <table>
+    <thead><tr><th>Игрок</th><th class="num">Ответов</th><th class="num">Очки</th></tr></thead>
+    <tbody id="board"><tr><td colspan="3" class="muted">Пока пусто</td></tr></tbody>
+  </table>
+</main>
+<script src="app.js"></script>
+<script>
+  const input = document.getElementById('name');
+  input.value = playerName();
+  input.addEventListener('input', () => localStorage.setItem('player.name', input.value.trim()));
+
+  // Игры открываем только с именем.
+  document.querySelectorAll('a.card').forEach((link) => link.addEventListener('click', (event) => {
+    if (!playerName()) { event.preventDefault(); input.focus(); }
+  }));
+
+  async function showBoard() {
+    const rows = await getJSON('/api/leaderboard');
+    const body = document.getElementById('board');
+    if (rows.length === 0) return;
+    body.textContent = '';
+    for (const row of rows) {
+      const tr = document.createElement('tr');
+      for (const [value, cls] of [[row.name, ''], [row.answers, 'num'], [row.points, 'num']]) {
+        const td = document.createElement('td');
+        td.textContent = value; // textContent, а не innerHTML: имя игрока не станет кодом страницы
+        td.className = cls;
+        tr.append(td);
+      }
+      body.append(tr);
+    }
+  }
+  showBoard();
+  setInterval(showBoard, 3000); // таблица обновляется сама раз в три секунды
+</script>
+</html>
