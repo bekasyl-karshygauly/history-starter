@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>База вживую: Тарих</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="battle.css">
+<style>
+  body.db main { max-width: 1240px; }
+  .live { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: #a9a9b6; }
+  .live::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: #2fbf71; animation: blink 1.2s infinite; }
+  .live.off::before { background: #e5484d; animation: none; }
+  @keyframes blink { 50% { opacity: 0.25; } }
+
+  .counts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 18px 0 8px; }
+  .count { background: #1b1b22; border-radius: 12px; padding: 12px 14px; text-decoration: none; color: inherit; }
+  .count b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; }
+  .count span { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; color: #a9a9b6; }
+  .count.bump b { animation: bump 0.8s; }
+  @keyframes bump { 30% { color: #ffd28a; transform: scale(1.15); } }
+
+  .checks { display: grid; gap: 8px; margin: 18px 0; }
+  .chk { display: flex; justify-content: space-between; gap: 12px; padding: 12px 16px; border-radius: 12px; background: #123a24; font-weight: 700; }
+  .chk.bad { background: #43191a; }
+
+  details.how { background: #1b1b22; border-radius: 14px; padding: 14px 18px; margin: 10px 0 26px; }
+  details.how summary { cursor: pointer; font-weight: 800; font-size: 18px; }
+  details.how h3 { margin: 18px 0 6px; font-size: 16px; }
+  details.how p { margin: 4px 0; color: #c9c9d3; }
+  pre { background: #101014; color: #e7e7ee; padding: 12px 14px; border-radius: 10px; overflow-x: auto; font-size: 13px; line-height: 1.5; }
+
+  section.tbl { margin: 28px 0; }
+  section.tbl h2 { margin: 0; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 22px; }
+  section.tbl h2 small { font-family: inherit; font-size: 15px; color: #a9a9b6; font-weight: 600; margin-left: 8px; }
+  section.tbl p { margin: 4px 0 10px; color: #a9a9b6; }
+  .scroll { overflow-x: auto; border-radius: 12px; background: #1b1b22; }
+  table.rows { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.rows th { text-align: left; padding: 10px 12px; color: #a9a9b6; font-weight: 700; border-bottom: 1px solid #34343f; white-space: nowrap; }
+  table.rows td { padding: 9px 12px; border-bottom: 1px solid #26262e; vertical-align: top; }
+  table.rows tr:last-child td { border-bottom: 0; }
+  table.rows td.lock { color: #ffd28a; }
+  table.rows tr.new td { animation: flash 2.5s; }
+  @keyframes flash { 0%, 40% { background: #2b44e7; } }
+  .empty { padding: 14px; color: #6f6f7b; }
+</style>
+<body class="battle db">
+<header><a href="/">Тарих</a><span class="live" id="live">обновляется каждые 2 секунды</span></header>
+<main>
+  <p class="kicker">PostgreSQL · база history</p>
+  <h1 class="hero">База вживую</h1>
+  <p class="lead">Всё, что происходит в играх, сразу ложится в базу. Ответь с телефона — строка появится здесь и мигнёт синим.</p>
+
+  <div class="counts" id="counts"></div>
+
+  <h2>Проверки целостности</h2>
+  <p class="muted">Каждые 2 секунды считаем прямо в базе. Везде должен быть 0.</p>
+  <div class="checks" id="checks"></div>
+
+  <details class="how">
+    <summary>Как база защищает игру</summary>
+
+    <h3>1. Ответить дважды нельзя — батл</h3>
+    <p>Первичный ключ таблицы ответов: комната + вопрос + игрок. Второй ответ база просто не запишет.</p>
+    <pre>PRIMARY KEY (room, n, player)   -- в room_answers
+INSERT ... ON CONFLICT (room, n, player) DO NOTHING</pre>
+
+    <h3>2. Ответить дважды нельзя — лента</h3>
+    <p>Карточка закрывается одной командой и только если ещё открыта. Второй ответ не найдёт открытую карточку и получит 409.</p>
+    <pre>UPDATE feed_cards SET pick = $3, answered_at = now()
+WHERE id = $1 AND token = $2 AND answered_at IS NULL</pre>
+
+    <h3>3. Очки считает база одной командой</h3>
+    <p>Сервер не читает очки, чтобы прибавить и записать обратно: тогда два одновременных ответа затёрли бы друг друга. Прибавляет сама база, строка при этом заблокирована.</p>
+    <pre>UPDATE room_players SET score = score + ins.points ...</pre>
+
+    <h3>4. Время считает сервер, а не телефон</h3>
+    <p>В комнате записано, когда открылся вопрос. Ответ позже 15 секунд (+1 секунда на медленный интернет) не принимается.</p>
+    <pre>AND now() &lt; q_started_at + make_interval(secs => 16)</pre>
+
+    <h3>5. Правильный ответ не уходит игроку</h3>
+    <p>Он хранится только в room_questions.correct и отдаётся в /api/room/state, когда вопрос уже закрыт. Здесь, на этой странице, он тоже скрыт, пока вопрос открыт.</p>
+
+    <h3>6. Сервер можно перезапустить посреди игры</h3>
+    <p>В памяти сервера ничего не хранится: комната, вопросы, ответы, таймер — всё в базе. После перезапуска игра продолжается с того же места.</p>
+  </details>
+
+  <div id="tables"></div>
+</main>
+<script src="app.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let seen = null; // ключи строк, которые уже были на экране: новые подсвечиваем
+  let lastCounts = {};
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined) n.textContent = text; // textContent: имя игрока не станет кодом страницы
+    return n;
+  }
+
+  function render(data) {
+    const counts = $('counts');
+    counts.textContent = '';
+    for (const s of data.sections) {
+      const a = el('a', 'count');
+      a.href = '#t-' + s.table;
+      a.append(el('b', '', s.count), el('span', '', s.table));
+      if (lastCounts[s.table] !== undefined && lastCounts[s.table] !== s.count) a.classList.add('bump');
+      lastCounts[s.table] = s.count;
+      counts.append(a);
+    }
+
+    const checks = $('checks');
+    checks.textContent = '';
+    for (const c of data.checks) {
+      const row = el('div', 'chk' + (c.value ? ' bad' : ''));
+      row.append(el('span', '', (c.value ? '✘ ' : '✔ ') + c.name), el('span', '', c.value));
+      checks.append(row);
+    }
+
+    const box = $('tables');
+    box.textContent = '';
+    const now = new Set();
+    for (const s of data.sections) {
+      const sec = el('section', 'tbl');
+      sec.id = 't-' + s.table;
+      const h = el('h2', '', s.table);
+      h.append(el('small', '', 'строк: ' + s.count + (s.count > s.rows.length ? ', показаны последние ' + s.rows.length : '')));
+      sec.append(h, el('p', '', s.about));
+      const wrap = el('div', 'scroll');
+      if (s.rows.length === 0) {
+        wrap.append(el('div', 'empty', 'Пока пусто: сыграй, и здесь появятся строки'));
+      } else {
+        const t = el('table', 'rows');
+        const tr = el('tr');
+        for (const c of s.cols) tr.append(el('th', '', c));
+        t.append(tr);
+        for (const r of s.rows) {
+          const key = s.table + '|' + r.join('|');
+          now.add(key);
+          const row = el('tr', seen && !seen.has(key) ? 'new' : '');
+          for (const v of r) row.append(el('td', v.startsWith('🔒') ? 'lock' : '', v));
+          t.append(row);
+        }
+        wrap.append(t);
+      }
+      sec.append(wrap);
+      box.append(sec);
+    }
+    seen = now;
+  }
+
+  async function poll() {
+    try {
+      render(await getJSON('/api/db/view'));
+      $('live').classList.remove('off');
+      $('live').textContent = 'обновляется каждые 2 секунды';
+    } catch (e) {
+      $('live').classList.add('off');
+      $('live').textContent = 'нет связи с сервером';
+    }
+  }
+  poll();
+  setInterval(poll, 2000);
+</script>
+</body>
+</html>

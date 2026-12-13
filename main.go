@@ -343,7 +343,8 @@ func main() {
 	http.HandleFunc("/api/map/question", mapQuestion)
 	http.HandleFunc("/api/map/answer", mapAnswer)
 	http.HandleFunc("/api/leaderboard", leaderboard)
-	http.HandleFunc("/api/qr", qrImage) // QR-код для входа в комнату батла: qr.go
+	http.HandleFunc("/api/db/view", dbView)            // «База вживую» для защиты: dbview.go, страница web/db.html
+	http.HandleFunc("/api/qr", qrImage)                // QR-код для входа в комнату батла: qr.go
 	http.Handle("/", http.FileServer(http.Dir("web"))) // всё остальное — файлы из папки web
 
 	port := os.Getenv("PORT") // если порт 8080 занят, запусти с другим: PORT=8090
