@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -203,10 +204,31 @@ func loadBattleData() {
 		topicNames[topicKeys(t.Subject, []flexInt{t.N})[0]] = t.Name
 	}
 
+	// В reigns.json нет тем ЕНТ и subject. Берём их у государства: state_id ведёт в states.json.
+	// Без этого вопросы «Кто правил?» не попадали в отчёт для учителя.
+	var states []struct {
+		ID        string   `json:"id"`
+		Subject   string   `json:"subject"`
+		EntTopics flexInts `json:"ent_topics"`
+	}
+	readJSON("states.json", &states)
+	stateTopics := map[string][]flexInt{}
+	stateSubject := map[string]string{}
+	for _, st := range states {
+		stateTopics[st.ID] = st.EntTopics
+		stateSubject[st.ID] = st.Subject
+	}
+
 	var all []Reign
 	readJSON("reigns.json", &all)
 	for _, r := range all {
 		if r.Person != "" && r.State != "" && r.End >= r.Start && r.Start != 0 {
+			if len(r.EntTopics) == 0 {
+				r.EntTopics = stateTopics[string(r.StateID)]
+			}
+			if r.Subject == "" {
+				r.Subject = stateSubject[string(r.StateID)]
+			}
 			reigns = append(reigns, r)
 		}
 	}
@@ -257,6 +279,14 @@ func fmtYear(y int) string {
 		return fmt.Sprintf("%d до н.э.", -y)
 	}
 	return strconv.Itoa(y)
+}
+
+// yearPhrase: «1841 год», «530 год до н.э.»
+func yearPhrase(y int) string {
+	if y < 0 {
+		return fmt.Sprintf("%d год до н.э.", -y)
+	}
+	return fmt.Sprintf("%d год", y)
 }
 
 // century: 1453 -> 15, -530 -> -6 (шестой век до н.э.)
@@ -428,7 +458,9 @@ func rulerQ(used map[string]bool) (Question, bool) {
 				ruledThen[o.Person] = true
 			}
 		}
-		same, other := []string{}, []string{}
+		// Потом правители других государств, которые жили не дальше 150 лет от этого года:
+		// к Хулагу в варианты лучше пойдёт Хубилай, чем Рузвельт.
+		same, near, other := []string{}, []string{}, []string{}
 		seen := map[string]bool{r.Person: true}
 		for _, i := range mrand.Perm(len(reigns)) {
 			o := reigns[i]
@@ -436,13 +468,16 @@ func rulerQ(used map[string]bool) (Question, bool) {
 				continue
 			}
 			seen[o.Person] = true
-			if o.State == r.State {
+			switch {
+			case o.State == r.State:
 				same = append(same, o.Person)
-			} else {
+			case abs(int(o.Start)-year) <= 150:
+				near = append(near, o.Person)
+			default:
 				other = append(other, o.Person)
 			}
 		}
-		wrong := append(same, other...)
+		wrong := append(append(same, near...), other...)
 		if len(wrong) < 3 {
 			continue
 		}
@@ -454,7 +489,7 @@ func rulerQ(used map[string]bool) (Question, bool) {
 		}
 		return Question{
 			Type:    "ruler",
-			Prompt:  fmt.Sprintf("Кто правил: %s, %s год?", r.State, fmtYear(year)),
+			Prompt:  fmt.Sprintf("Кто правил: %s, %s?", r.State, yearPhrase(year)),
 			Options: options,
 			Correct: correct,
 			Info:    fmt.Sprintf("%s: %s, годы правления %s–%s.", r.State, who, fmtYear(int(r.Start)), fmtYear(int(r.End))),
@@ -473,7 +508,21 @@ func yearOK(e Event) bool {
 // placeOK: про это событие можно спросить место. Оно есть в игре с картой
 // и место не написано в названии: «Осада Отрара» -> «Отрар» слишком просто.
 func placeOK(e Event) bool {
-	return placedSet[e.ID] && !mentions(e.Title, e.Place)
+	return placedSet[e.ID] && !placeShown(e.Title, e.Place)
+}
+
+// placeShown: есть ли в названии события хоть одно имя места. В данных место пишется
+// с прежними названиями: «Алматы (Верный, Алма-Ата)», «Астана (Акмола, Целиноград)».
+// Поэтому проверяем каждое слово: «В Алма-Ате…» и «освоение целинных земель» тоже выдают ответ.
+func placeShown(title, place string) bool {
+	for _, w := range strings.FieldsFunc(place, func(r rune) bool {
+		return !unicode.IsLetter(r) && r != '-'
+	}) {
+		if len([]rune(w)) >= 4 && mentions(title, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // «В каком году?»: дата из ста главных дат ЕНТ и четыре года на выбор.
@@ -554,7 +603,7 @@ func placeFor(e Event) (Question, bool) {
 	seen := map[string]bool{e.Place: true}
 	for _, i := range mrand.Perm(len(placed)) {
 		p := placed[i].Place
-		if !seen[p] && !mentions(e.Title, p) {
+		if !seen[p] && !placeShown(e.Title, p) {
 			seen[p] = true
 			options = append(options, p)
 			if len(options) == 4 {
@@ -588,6 +637,9 @@ func capitalize(s string) string {
 // lifeYears пишет годы жизни: «1845–1904», для приблизительных «около 870–950».
 func lifeYears(p Person) string {
 	s := fmtYear(int(p.Born)) + "–" + fmtYear(int(p.Died))
+	if p.Born < 0 && p.Died < 0 { // «600 до н.э.–530 до н.э.» -> «600–530 до н.э.»
+		s = fmt.Sprintf("%d–%d до н.э.", -p.Born, -p.Died)
+	}
 	if p.Approx {
 		s = "около " + s
 	}
@@ -606,19 +658,25 @@ func personQ(used map[string]bool) (Question, bool) {
 		}
 		used["person:"+p.Name] = true
 		// Неверные варианты: сначала современники (рождены не дальше 150 лет), так труднее.
-		near, far := []string{}, []string{}
+		// Неверные варианты по порядку: современники из той же истории (kz или world),
+		// потом остальные из той же истории, потом современники из другой, потом все.
+		// Иначе к Данте в варианты попадают казахские ханы, и ответ очевиден.
+		tiers := [4][]string{}
 		for _, i := range mrand.Perm(len(people)) {
 			o := people[i]
 			if o.Name == p.Name {
 				continue
 			}
-			if abs(int(o.Born-p.Born)) <= 150 {
-				near = append(near, o.Name)
-			} else {
-				far = append(far, o.Name)
+			tier := 0
+			if o.Subject != p.Subject {
+				tier = 2
 			}
+			if abs(int(o.Born-p.Born)) > 150 {
+				tier++
+			}
+			tiers[tier] = append(tiers[tier], o.Name)
 		}
-		wrong := append(near, far...)
+		wrong := append(append(append(tiers[0], tiers[1]...), tiers[2]...), tiers[3]...)
 		options, correct := shuffle([]string{p.Name, wrong[0], wrong[1], wrong[2]}, 0)
 		return Question{
 			Type:    "person",
