@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101014">
+<title>Тарих Батл</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="battle.css">
+<body class="battle play">
+<header><a href="/">Тарих Батл</a><span id="who"></span></header>
+<main id="app"><p class="muted">Загружаю…</p></main>
+
+<script src="app.js"></script>
+<script src="battle.js"></script>
+<script>
+  // Телефон игрока. Сюда попадают по QR-коду: play.html?room=1234.
+  const app = document.getElementById('app');
+  let room = new URLSearchParams(location.search).get('room') || '';
+  let token = '';
+  let last = '';
+  let timer = null;
+  let picked = -1;
+
+  // Шаг 1: код комнаты (если пришли без QR) и имя.
+  function enter(error) {
+    app.textContent = '';
+    app.append(el('div', 'kicker', 'Вход в игру'), el('h1', 'hero', room ? 'Комната ' + room : 'Тарих Батл'));
+    const form = el('form', 'field');
+    const code = el('input', 'codein');
+    code.inputMode = 'numeric'; code.maxLength = 4; code.placeholder = 'Код'; code.value = room;
+    if (room) code.hidden = true;
+    const name = el('input');
+    name.maxLength = 24; name.placeholder = 'Твоё имя'; name.value = playerName(); name.autocomplete = 'off';
+    const err = el('p', 'err', error || '');
+    const go = el('button', 'big', 'Играть!');
+    form.append(code, name, go, err);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      room = code.value.trim();
+      const player = name.value.trim();
+      if (!room || !player) { err.textContent = 'Нужны код комнаты и имя'; return; }
+      localStorage.setItem('player.name', player);
+      go.disabled = true;
+      try {
+        const res = await postJSON('/api/room/join', { room, player });
+        token = res.token;
+        localStorage.setItem('battle.' + room, token);
+        history.replaceState(null, '', '?room=' + room);
+        start();
+      } catch (e2) { err.textContent = e2.message; go.disabled = false; }
+    };
+    app.append(form);
+    (room ? name : code).focus();
+  }
+
+  function start() {
+    document.getElementById('who').textContent = playerName();
+    last = '';
+    poll();
+    timer = setInterval(poll, 1000);
+  }
+
+  async function poll() {
+    let s;
+    try { s = await getJSON('/api/room/state?room=' + room + '&token=' + token); }
+    catch (e) { clearInterval(timer); localStorage.removeItem('battle.' + room); enter(e.message); return; }
+    if (!s.me) { clearInterval(timer); localStorage.removeItem('battle.' + room); enter(); return; } // токен устарел
+    const key = s.phase + ':' + s.n + ':' + (s.me.answer ? 1 : 0);
+    if (key !== last) {
+      if (s.phase === 'question' && !last.startsWith('question:' + s.n)) picked = -1;
+      last = key;
+      draw(s);
+    }
+    const bar = document.getElementById('time');
+    if (bar && s.phase === 'question') bar.style.width = (100 * s.seconds_left / 15) + '%';
+  }
+
+  async function answer(s, i) {
+    if (picked >= 0) return;
+    picked = i;
+    if (navigator.vibrate) navigator.vibrate(20);
+    try {
+      await postJSON('/api/room/answer', { room, token, n: s.n, pick: i });
+    } catch (e) { /* время вышло: сервер уже закрыл вопрос */ }
+    poll();
+  }
+
+  function meLine(s) {
+    const line = el('div', 'me');
+    line.append(el('span', '', s.me.place ? 'Место: ' + s.me.place + ' из ' + s.players.length : ''), el('b', '', s.me.score + ' очков'));
+    return line;
+  }
+
+  function draw(s) {
+    app.textContent = '';
+    if (s.phase === 'lobby') {
+      const box = el('div', 'status');
+      box.append(el('div', 'emoji', '✅'), el('h2', '', 'Ты в игре!'),
+        el('p', 'muted', 'Смотри на большой экран. Ведущий скоро начнёт. Игроков: ' + s.players.length));
+      app.append(box);
+      return;
+    }
+
+    if (s.phase === 'question') {
+      app.append(el('div', 'kicker', 'Вопрос ' + s.n + ' из ' + s.total), el('div', 'ptext', s.question.text));
+      const mini = el('div', 'mini'); const fill = el('i'); fill.id = 'time'; mini.append(fill);
+      app.append(mini);
+      if (s.me.answer) {
+        const box = el('div', 'status');
+        box.append(el('div', 'emoji', '⏳'), el('h2', '', 'Ответ принят'), el('p', 'muted', 'Ждём остальных…'));
+        app.append(box);
+      } else {
+        const opts = options(s.question.options, -1, (i) => answer(s, i), picked);
+        opts.style.marginTop = '16px';
+        app.append(opts);
+      }
+      app.append(meLine(s));
+      return;
+    }
+
+    if (s.phase === 'reveal') {
+      const a = s.me.answer;
+      const right = s.question.options[s.correct];
+      const box = el('div', 'status ' + (a && a.correct ? 'ok' : 'bad'));
+      if (a && a.correct) {
+        box.append(el('div', 'emoji', '🎉'), el('h2', '', 'Верно! +' + a.points));
+      } else {
+        box.append(el('div', 'emoji', a ? '❌' : '⌛'), el('h2', '', a ? 'Неверно' : 'Не успел'), el('p', '', 'Правильно: ' + right));
+      }
+      box.append(el('p', 'muted', s.info));
+      app.append(box, meLine(s));
+      if (navigator.vibrate) navigator.vibrate(a && a.correct ? [30, 40, 30] : 150);
+      return;
+    }
+
+    if (s.phase === 'end') {
+      clearInterval(timer);
+      const place = s.me.place;
+      const box = el('div', 'status ' + (place <= 3 ? 'ok' : ''));
+      box.append(el('div', 'emoji', ['🥇', '🥈', '🥉'][place - 1] || '🏁'), el('h2', '', place + ' место'),
+        el('p', '', s.me.score + ' очков'));
+      app.append(box, podium(s.players));
+      const more = el('a', 'btn primary', '🔥 Продолжить готовиться в Ленте');
+      more.href = '/feed.html';
+      app.append(more);
+    }
+  }
+
+  token = room ? localStorage.getItem('battle.' + room) || '' : '';
+  if (token) start(); else enter();
+</script>
+</body>
+</html>

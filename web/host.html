@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Тарих Батл: экран ведущего</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="battle.css">
+<body class="battle host">
+<header><a href="/">Тарих Батл</a><span id="roomTag"></span></header>
+<main id="app"><p class="muted">Загружаю…</p></main>
+
+<script src="app.js"></script>
+<script src="battle.js"></script>
+<script>
+  // Экран ведущего: проектор или ноутбук. Раз в секунду спрашиваем у сервера состояние комнаты
+  // и перерисовываем экран, когда меняется фаза или номер вопроса.
+  const app = document.getElementById('app');
+  let host = JSON.parse(localStorage.getItem('battle.host') || 'null'); // {room, host_key}
+  let last = '';      // какая фаза уже нарисована, чтобы не мигать
+  let timer = null;
+
+  function setup() {
+    stop();
+    host = null;
+    localStorage.removeItem('battle.host');
+    document.getElementById('roomTag').textContent = '';
+    app.textContent = '';
+    app.append(
+      el('div', 'kicker', 'Игра для всего класса'),
+      el('h1', 'hero', 'Тарих Батл'),
+      el('p', 'lead', 'Ученики заходят с телефонов по QR-коду и отвечают на одни и те же вопросы на время. В конце — пьедестал и отчёт: какие темы ЕНТ класс знает хуже всего.'),
+    );
+    const row = el('div', 'setup');
+    const select = el('select');
+    for (const n of [5, 10, 15]) {
+      const o = el('option', '', n + ' вопросов');
+      o.value = n;
+      if (n === 10) o.selected = true;
+      select.append(o);
+    }
+    const go = el('button', 'big', 'Создать комнату');
+    go.onclick = async () => {
+      go.disabled = true;
+      try {
+        host = await postJSON('/api/room/create', { questions: Number(select.value) });
+        localStorage.setItem('battle.host', JSON.stringify(host));
+        run();
+      } catch (e) { go.disabled = false; alert(e.message); }
+    };
+    row.append(select, go);
+    app.append(row);
+  }
+
+  function run() {
+    last = '';
+    document.getElementById('roomTag').textContent = 'Комната ' + host.room;
+    poll();
+    timer = setInterval(poll, 1000);
+  }
+  function stop() { if (timer) clearInterval(timer); timer = null; }
+
+  async function poll() {
+    let s;
+    try { s = await getJSON('/api/room/state?room=' + host.room); }
+    catch (e) { if (String(e.message).includes('нет')) setup(); return; } // комнату удалили
+    const key = s.phase + ':' + s.n;
+    if (key !== last) { last = key; draw(s); }
+    update(s);
+  }
+
+  async function command(path) {
+    try { await postJSON('/api/room/' + path, { room: host.room, host_key: host.host_key }); poll(); }
+    catch (e) { alert(e.message); }
+  }
+
+  // draw рисует экран фазы целиком, update меняет мелочи каждую секунду (таймер, счётчики, игроков).
+  function draw(s) {
+    app.textContent = '';
+    if (s.phase === 'lobby') {
+      const link = location.origin + '/play.html?room=' + s.room;
+      const left = el('div', 'join');
+      const qr = el('img', 'qr');
+      qr.src = '/api/qr?text=' + encodeURIComponent(link);
+      qr.alt = 'QR-код для входа';
+      left.append(
+        el('div', 'kicker', 'Сканируй и заходи'),
+        qr,
+        el('div', 'muted small', 'или открой ' + location.host + '/play.html и введи код'),
+        el('div', 'code', s.room),
+      );
+      // localhost в QR телефон не откроет: экран ведущего надо открыть по адресу туннеля или IP ноутбука.
+      if (['localhost', '127.0.0.1'].includes(location.hostname)) {
+        left.append(el('p', 'warn', '⚠️ Экран открыт как localhost: телефоны по этому QR не зайдут. Открой эту страницу по адресу туннеля (https://…trycloudflare.com) или по IP ноутбука.'));
+      }
+      const right = el('div', 'lobby');
+      const count = el('h2', '', ''); count.id = 'count';
+      const list = el('div', 'chips'); list.id = 'chips';
+      const start = el('button', 'big', 'Начать игру ▶'); start.id = 'start';
+      start.onclick = () => command('start');
+      right.append(count, list, start);
+      const grid = el('div', 'two'); grid.append(left, right);
+      app.append(grid);
+    }
+
+    if (s.phase === 'question' || s.phase === 'reveal') {
+      const top = el('div', 'qtop');
+      const num = el('div', 'kicker', 'Вопрос ' + s.n + ' из ' + s.total);
+      const clock = el('div', 'clock'); clock.id = 'clock';
+      top.append(num, clock);
+      app.append(top, el('h1', 'qtext', s.question.text), options(s.question.options, s.phase === 'reveal' ? s.correct : -1));
+      if (s.phase === 'question') {
+        const bar = el('div', 'qbar');
+        const answered = el('div', 'big-num', ''); answered.id = 'answered';
+        const skip = el('button', 'ghost', 'Закрыть вопрос');
+        skip.onclick = () => command('next');
+        bar.append(answered, skip);
+        app.append(bar);
+      } else {
+        app.append(el('p', 'info', s.info));
+        const board = el('div', 'board');
+        board.append(el('h2', '', 'Топ-5'));
+        s.players.slice(0, 5).forEach((p, i) => board.append(scoreRow(i + 1, p.name, p.score)));
+        const next = el('button', 'big', s.n < s.total ? 'Следующий вопрос ▶' : 'Итоги игры 🏆');
+        next.onclick = () => command('next');
+        app.append(board, next);
+      }
+    }
+
+    if (s.phase === 'end') {
+      stop();
+      app.append(el('div', 'kicker', 'Игра окончена'), el('h1', 'hero', 'Победители'), podium(s.players));
+      const rest = el('div', 'board');
+      s.players.slice(3, 10).forEach((p, i) => rest.append(scoreRow(i + 4, p.name, p.score)));
+      app.append(rest);
+      const rep = el('div', 'report'); rep.id = 'report';
+      app.append(rep);
+      report(rep);
+      const again = el('button', 'big', 'Новая игра');
+      again.onclick = setup;
+      app.append(again);
+    }
+  }
+
+  function update(s) {
+    const clock = document.getElementById('clock');
+    if (clock) {
+      clock.textContent = s.phase === 'question' ? s.seconds_left : '';
+      clock.classList.toggle('low', s.phase === 'question' && s.seconds_left <= 5);
+    }
+    const answered = document.getElementById('answered');
+    if (answered) answered.textContent = 'Ответили: ' + s.answered + ' из ' + s.players.length;
+    const chips = document.getElementById('chips');
+    if (chips) {
+      document.getElementById('count').textContent = s.players.length ? 'Игроков: ' + s.players.length : 'Ждём игроков…';
+      document.getElementById('start').disabled = s.players.length === 0;
+      if (chips.childElementCount !== s.players.length) {
+        chips.textContent = '';
+        s.players.forEach((p) => chips.append(el('span', 'chip', p.name)));
+      }
+    }
+  }
+
+  // Отчёт для учителя: темы ЕНТ, где класс ошибся чаще всего.
+  async function report(box) {
+    const r = await getJSON('/api/room/report?room=' + host.room);
+    box.append(el('h2', '', 'Что повторить классу'));
+    if (!r.topics.length) box.append(el('p', 'muted', 'У вопросов этой игры нет привязки к темам ЕНТ.'));
+    r.topics.slice(0, 6).forEach((t) => {
+      const row = el('div', 'topic');
+      const bar = el('div', 'tbar');
+      const fill = el('i'); fill.style.width = t.wrong_pct + '%';
+      fill.className = t.wrong_pct >= 60 ? 'bad' : t.wrong_pct >= 30 ? 'mid' : 'good';
+      bar.append(fill);
+      row.append(el('span', '', t.name), el('b', '', t.wrong_pct + '% ошибок'), bar);
+      box.append(row);
+    });
+  }
+
+  if (host) run(); else setup();
+</script>
+</body>
+</html>
