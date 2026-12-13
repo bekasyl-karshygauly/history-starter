@@ -2,60 +2,175 @@
 <html lang="ru">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Тарих: история Казахстана к ЕНТ</title>
+<title>Тарих: история Казахстана к ЕНТ за пять минут в день</title>
+<meta name="description" content="Карточки как в ленте, комбо, серия дней и игра на весь класс. Даты по истории Казахстана к ЕНТ.">
+<meta name="theme-color" content="#101014">
 <link rel="stylesheet" href="style.css">
-<header><a href="/">Тарих</a><span id="who"></span></header>
-<main>
-  <h1>История Казахстана: сыграем?</h1>
-  <p class="muted">Готовься к ЕНТ по истории по 5 минут в день: лента, дата дня и батл для всего класса.</p>
+<link rel="stylesheet" href="theme.css">
+<style>
+  /* Лендинг: семь блоков сверху вниз, одно действие на экран. Правила стиля: design.md */
+  html { scroll-behavior: smooth; }
+  .top { position: sticky; top: 0; z-index: 10; }
+  .top .btn { width: auto; min-height: 40px; padding: 8px 18px; text-align: center; }
+  section { padding: 72px 16px; border-bottom: 1px solid var(--line); }
+  .wrap { max-width: 960px; margin: 0 auto; }
+  h1.hero { font-size: clamp(40px, 9vw, 76px); line-height: 1.02; letter-spacing: -0.03em; font-weight: 800; margin: 12px 0 16px; }
+  h2 { font-size: clamp(28px, 6vw, 44px); line-height: 1.1; letter-spacing: -0.02em; font-weight: 800; margin: 12px 0 24px; }
+  .lead { font-size: clamp(18px, 4.5vw, 22px); color: var(--muted); max-width: 560px; margin: 0 0 32px; }
+  .cta { display: inline-block; width: auto; min-width: 220px; padding: 16px 32px; font-size: 20px; text-align: center; }
+  .first { min-height: calc(100vh - 60px); display: grid; align-content: center; }
+  .first .sub { margin-top: 16px; }
+  .first .sub a { color: var(--muted); }
 
-  <h2>Как тебя зовут</h2>
-  <input id="name" type="text" maxlength="24" placeholder="Имя для таблицы лидеров" autocomplete="off">
+  .pain { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; max-width: 640px; }
+  .pain li { padding: 18px 20px; border-radius: var(--r-card); background: var(--surface); font-size: 20px; font-weight: 600; }
+  .pain li::before { content: '✕'; color: var(--bad); font-weight: 800; margin-right: 12px; }
 
-  <h2>Игры</h2>
-  <div class="stack">
-    <a class="btn card primary-card" href="feed.html">🔥 Лента<small>История за 15 секунд: свайпай карточки, собирай комбо и серию дней, учи 100 главных дат ЕНТ.</small></a>
-    <a class="btn card" href="daily.html">📅 Дата дня<small>Одно событие в день для всех. Угадай год за 6 попыток и поделись результатом с друзьями.</small></a>
-    <a class="btn card" href="host.html">⚔️ Тарих Батл<small>Игра для всего класса: вопрос на большом экране, ответы с телефонов по QR-коду. Для учителя — отчёт по темам ЕНТ.</small></a>
-    <a class="btn card" href="order.html">Что было раньше?<small>Два события. Выбери то, что случилось раньше. 10 очков за верный ответ.</small></a>
-    <a class="btn card" href="map.html">Угадай где<small>Событие без подсказок. Поставь точку на карте. До 100 очков за точность.</small></a>
-  </div>
+  .steps { display: grid; gap: 32px; grid-template-columns: repeat(3, 1fr); margin: 0; padding: 0; list-style: none; }
+  .steps li { display: grid; gap: 12px; align-content: start; }
+  .steps .n { color: var(--gold); font-weight: 800; font-size: 14px; letter-spacing: 0.06em; }
+  .steps h3 { margin: 0; font-size: 22px; letter-spacing: -0.01em; }
+  .steps p { margin: 0; color: var(--muted); }
+  .steps img { width: 100%; max-width: 280px; aspect-ratio: 390 / 560; object-fit: cover; object-position: top; border-radius: 24px; border: 1px solid var(--line); background: var(--surface); }
 
-  <h2>Таблица лидеров</h2>
-  <table>
-    <thead><tr><th>Игрок</th><th class="num">Ответов</th><th class="num">Очки</th></tr></thead>
-    <tbody id="board"><tr><td colspan="3" class="muted">Пока пусто</td></tr></tbody>
-  </table>
-  <p class="muted"><a href="db.html">🗄️ База вживую</a> — что сейчас лежит в PostgreSQL (для жюри).</p>
-</main>
-<script src="app.js"></script>
-<script>
-  const input = document.getElementById('name');
-  input.value = playerName();
-  input.addEventListener('input', () => localStorage.setItem('player.name', input.value.trim()));
+  .modes { display: grid; gap: 12px; grid-template-columns: repeat(2, 1fr); }
+  .mode { display: block; padding: 20px; border-radius: var(--r-card); background: var(--surface); border: 1px solid var(--line); color: var(--ink); text-decoration: none; }
+  .mode:hover { border-color: var(--gold); }
+  .mode b { display: block; font-size: 20px; margin-bottom: 4px; }
+  .mode span { color: var(--muted); font-size: 15px; }
 
-  // Игры открываем только с именем.
-  document.querySelectorAll('a.card').forEach((link) => link.addEventListener('click', (event) => {
-    if (!playerName()) { event.preventDefault(); input.focus(); }
-  }));
+  .find { font-size: clamp(22px, 5vw, 32px); line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; max-width: 760px; margin: 0 0 24px; }
+  .find em { font-style: normal; color: var(--gold); }
+  .facts { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; max-width: 640px; }
+  .facts li { padding: 14px 18px; border-radius: var(--r-btn); background: var(--surface); color: var(--muted); }
+  .facts b { color: var(--ink); }
 
-  async function showBoard() {
-    const rows = await getJSON('/api/leaderboard');
-    const body = document.getElementById('board');
-    if (rows.length === 0) return;
-    body.textContent = '';
-    for (const row of rows) {
-      const tr = document.createElement('tr');
-      for (const [value, cls] of [[row.name, ''], [row.answers, 'num'], [row.points, 'num']]) {
-        const td = document.createElement('td');
-        td.textContent = value; // textContent, а не innerHTML: имя игрока не станет кодом страницы
-        td.className = cls;
-        tr.append(td);
-      }
-      body.append(tr);
-    }
+  .team { display: grid; gap: 12px; grid-template-columns: repeat(2, 1fr); }
+  .person { padding: 20px; border-radius: var(--r-card); background: var(--surface); }
+  .person b { display: block; font-size: 19px; }
+  .person .role { color: var(--gold); font-size: 14px; font-weight: 700; margin: 2px 0 8px; }
+  .person span { color: var(--muted); font-size: 15px; }
+
+  .final { text-align: center; border-bottom: 0; }
+  .final .lead { margin-left: auto; margin-right: auto; }
+  .gh { display: block; margin-top: 24px; color: var(--muted); }
+  footer { padding: 24px 16px 48px; text-align: center; color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 720px) {
+    section { padding: 56px 16px; }
+    .steps, .modes, .team { grid-template-columns: 1fr; }
+    .steps img { max-width: 240px; }
+    .cta { display: block; width: 100%; }
   }
-  showBoard();
-  setInterval(showBoard, 3000); // таблица обновляется сама раз в три секунды
-</script>
+</style>
+<header class="top">
+  <a href="/">Тарих</a>
+  <a class="btn primary" href="games.html">Играть</a>
+</header>
+
+<!-- 1. Первый экран -->
+<section class="first">
+  <div class="wrap">
+    <div class="kicker">ЕНТ · история Казахстана</div>
+    <h1 class="hero">Тарих</h1>
+    <p class="lead">Даты к ЕНТ: карточки как в ленте, по пять минут в день. Для школьников и их учителей.</p>
+    <a class="btn primary cta" href="games.html">Играть</a>
+    <p class="sub"><a href="#how">Как это работает ↓</a></p>
+  </div>
+</section>
+
+<!-- 2. Проблема -->
+<section>
+  <div class="wrap">
+    <div class="kicker">Проблема</div>
+    <h2>Даты из учебника читаешь и забываешь</h2>
+    <ul class="pain">
+      <li>Прочитал параграф, закрыл, забыл.</li>
+      <li>Не видно, что ты уже знаешь, а что нет.</li>
+      <li>Нет причины вернуться завтра.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 3. Как это работает -->
+<section id="how">
+  <div class="wrap">
+    <div class="kicker">Как это работает</div>
+    <h2>Три шага</h2>
+    <ol class="steps">
+      <li>
+        <span class="n">ШАГ 1</span>
+        <img src="img/step-1.png" alt="Карточка ленты с вопросом «В каком веке?»" loading="lazy">
+        <h3>Листай карточки</h3>
+        <p>Событие и быстрый вопрос. Ответил, свайпнул вверх, следующая карточка.</p>
+      </li>
+      <li>
+        <span class="n">ШАГ 2</span>
+        <img src="img/step-2.png" alt="Правильный ответ подсвечен зелёным, вылетают очки, комбо ×2" loading="lazy">
+        <h3>Лови комбо</h3>
+        <p>Пять верных подряд дают ×2, десять дают ×3. Сразу видно правильный ответ и короткое пояснение.</p>
+      </li>
+      <li>
+        <span class="n">ШАГ 3</span>
+        <img src="img/step-3.png" alt="Дата дня: угадай год за шесть попыток" loading="lazy">
+        <h3>Вернись завтра</h3>
+        <p>Новая «Дата дня» каждый день. Не пропускай, и серия 🔥 растёт.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<!-- 4. Режимы -->
+<section>
+  <div class="wrap">
+    <div class="kicker">Режимы</div>
+    <h2>Что внутри</h2>
+    <div class="modes">
+      <a class="mode" href="feed.html"><b>🔥 Лента</b><span>Карточки без конца, комбо, уровни и шкала «100 дат ЕНТ».</span></a>
+      <a class="mode" href="daily.html"><b>📅 Дата дня</b><span>Угадай год события за шесть попыток. Результатом можно поделиться.</span></a>
+      <a class="mode" href="host.html"><b>⚔️ Тарих Батл</b><span>Игра для всего класса: вопрос на экране, ответы с телефонов по QR.</span></a>
+      <a class="mode" href="map.html"><b>🗺 Угадай где</b><span>Поставь точку на карте, где произошло событие.</span></a>
+      <a class="mode" href="order.html"><b>⏳ Что было раньше?</b><span>Два события, выбери то, что случилось раньше.</span></a>
+      <a class="mode" href="games.html#leaders"><b>🏆 Таблица лидеров</b><span>Очки хранит сервер, таблица одна на всех.</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- 5. Наша находка -->
+<section>
+  <div class="wrap">
+    <div class="kicker">Наша находка</div>
+    <p class="find">Ошибся — карточка вернётся <em>сегодня же</em>. Выучил — через 1, 3, 7, 14 дней. Ты повторяешь только то, что забываешь.</p>
+    <ul class="facts">
+      <li><b>Честная цель.</b> После 30 карточек приложение говорит «на сегодня хватит».</li>
+      <li><b>Учителю.</b> После игры класса видно, какие темы ЕНТ ребята знают хуже всего.</li>
+    </ul>
+  </div>
+</section>
+
+<!-- 6. Команда -->
+<section>
+  <div class="wrap">
+    <div class="kicker">Команда 5</div>
+    <h2>Кто что делал</h2>
+    <div class="team">
+      <div class="person"><b>Бекасыл Қаршығаұлы</b><div class="role">Капитан</div><span>Сервер, интеграция, запуск.</span></div>
+      <div class="person"><b>Мейіржан Амангелді</b><div class="role">База данных</div><span>Вопросы, очки, отчёт по темам ЕНТ.</span></div>
+      <div class="person"><b>Нұрмұхаммед Жұмабек</b><div class="role">Интерфейс</div><span>Экраны игр, стиль, казахский язык.</span></div>
+      <div class="person"><b>Ерсұлтан Аюпхан</b><div class="role">Тестирование</div><span>Проверка игр, данные, слайды.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7. Финал -->
+<section class="final">
+  <div class="wrap">
+    <div class="kicker">Попробуй</div>
+    <h2>Пять минут, и одна новая дата уже в голове</h2>
+    <p class="lead">Заходи с телефона. Регистрации нет, нужно только имя.</p>
+    <a class="btn primary cta" href="games.html">Играть</a>
+    <a class="gh" href="https://github.com/bekasyl-karshygauly/history-starter">Код на GitHub</a>
+  </div>
+</section>
+<footer>Тарих · хакатон, команда 5</footer>
 </html>

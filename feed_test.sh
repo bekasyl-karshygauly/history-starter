@@ -95,11 +95,11 @@ ok "ответ принят: 200, пришли правильный вариан
 call POST /api/feed/answer "{\"token\":\"$TOKEN\",\"card\":\"$CARD\",\"pick\":1}"
 ok "повторный ответ на ту же карточку: 409" code_is 409
 
-echo "4. Типы карточек (до 120 карточек)"
+echo "4. Типы карточек (листаем, пока не встретим все 6 типов, но не больше 400 карточек)"
 seen=" "
 order_card=""
 leak=0
-for i in $(seq 1 120); do
+for i in $(seq 1 400); do
 	call GET "/api/feed/next?token=$TOKEN"
 	t=$(field type)
 	[[ "$seen" == *" $t "* ]] || {
@@ -108,7 +108,10 @@ for i in $(seq 1 120); do
 	}
 	[ "$t" = order ] && [ -z "$order_card" ] && order_card=$(field id)
 	has '"correct"' && leak=1
-	[[ "$seen" == *" year "* && "$seen" == *" place "* && "$seen" == *" person "* && -n "$order_card" ]] && break
+	# «Где это было?» на настоящих данных редкая (место есть у 62 событий из 782), поэтому листаем до всех 6 типов
+	all=1
+	for need in order year place person century ruler; do [[ "$seen" == *" $need "* ]] || all=0; done
+	[ "$all" = 1 ] && [ -n "$order_card" ] && break
 done
 ok "ни в одной карточке нет правильного ответа" [ "$leak" = 0 ]
 for t in order year place person century ruler; do
