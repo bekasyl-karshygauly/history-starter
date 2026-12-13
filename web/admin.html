@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Админка: Тарих</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="theme.css">
+<style>
+  .adm { max-width: 1100px; margin: 0 auto; padding: 24px 16px 72px; display: grid; gap: 24px; }
+  .adm h1 { margin: 0; }
+  .adm h2 { margin: 0 0 12px; font-size: 22px; }
+  .login { max-width: 420px; display: grid; gap: 12px; }
+  .login input { min-height: 52px; padding: 12px 14px; border-radius: 14px; border: 2px solid #34343f; background: #1b1b22; color: #f4f4f6; font: inherit; }
+  .box { background: #1b1b22; border: 1px solid #34343f; border-radius: 18px; padding: 18px; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 15px; }
+  th { text-align: left; color: #a9a9b6; font-weight: 600; padding: 8px 10px; border-bottom: 1px solid #34343f; white-space: nowrap; }
+  td { padding: 8px 10px; border-bottom: 1px solid #26262e; vertical-align: middle; }
+  td.n { font-variant-numeric: tabular-nums; }
+  .act { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .sm { min-height: 34px; padding: 6px 12px; border-radius: 10px; border: 1.5px solid #4a4a55; background: transparent; color: #f4f4f6; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
+  .sm.bad { border-color: #d63b2f; color: #ff8a80; }
+  .sm:hover { border-color: #e6bf63; }
+  .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .tag { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #2a2a33; font-size: 13px; font-weight: 700; }
+  .tag.question, .tag.reveal { background: #2b44e7; } .tag.end { background: #34343f; color: #a9a9b6; }
+  .msg { padding: 12px 16px; border-radius: 12px; background: #43191a; }
+  .msg.ok { background: #123a24; }
+  .empty { color: #a9a9b6; }
+  .panel { display: grid; gap: 24px; } .panel[hidden], .login[hidden] { display: none; }
+  select { min-height: 40px; border-radius: 10px; background: #101014; color: #f4f4f6; border: 1.5px solid #4a4a55; padding: 0 10px; font: inherit; }
+</style>
+<main class="adm">
+  <div class="top"><h1>Админка</h1><div id="who" hidden><button class="sm" id="refresh">Обновить</button> <button class="sm" id="logout">Выйти</button></div></div>
+  <div id="msg" class="msg" hidden></div>
+
+  <form id="login" class="login" hidden>
+    <p class="empty" style="margin:0">Вход для администратора сайта.</p>
+    <input name="login" placeholder="Логин" autocomplete="username" required>
+    <input name="password" type="password" placeholder="Пароль" autocomplete="current-password" required>
+    <button class="btn">Войти</button>
+  </form>
+
+  <div id="panel" class="panel" hidden>
+    <section class="box"><h2>Комнаты батла</h2><div id="rooms"></div></section>
+    <section class="box">
+      <div class="top"><h2>Игроки в комнатах</h2><select id="roomFilter"><option value="">все комнаты</option></select></div>
+      <div id="players"></div>
+    </section>
+    <section class="box">
+      <div class="top"><h2>Таблица лидеров</h2><button class="sm bad" id="resetLeaders">Сбросить всю таблицу</button></div>
+      <div id="leaders"></div>
+    </section>
+    <section class="box"><h2>Ученики в ленте</h2><div id="feed"></div></section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const PHASE = { lobby: 'лобби', question: 'идёт вопрос', reveal: 'ответ', end: 'закончена' };
+let token = sessionStorage.getItem('tarih.admin') || '';
+let data = null;
+
+function say(text, ok) { const m = $('msg'); m.hidden = !text; m.className = 'msg' + (ok ? ' ok' : ''); m.textContent = text || ''; }
+function show(logged) { $('login').hidden = logged; $('panel').hidden = !logged; $('who').hidden = !logged; }
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token }, body: body ? JSON.stringify(body) : undefined });
+  if (r.status === 401) { token = ''; sessionStorage.removeItem('tarih.admin'); show(false); }
+  if (!r.ok) throw new Error((await r.text()).trim());
+  return r.json();
+}
+
+// таблица из строк: cols = [[заголовок, ключ или функция]], acts(row) -> [[текст, обработчик, опасно?]]
+function table(el, rows, cols, acts) {
+  el.textContent = '';
+  if (!rows.length) { const p = document.createElement('p'); p.className = 'empty'; p.textContent = 'Пока пусто.'; el.append(p); return; }
+  const t = document.createElement('table'), hr = t.insertRow();
+  for (const [h] of cols) { const th = document.createElement('th'); th.textContent = h; hr.append(th); }
+  if (acts) hr.append(document.createElement('th'));
+  for (const row of rows) {
+    const tr = t.insertRow();
+    for (const [, k, num] of cols) {
+      const td = tr.insertCell(); if (num) td.className = 'n';
+      const v = typeof k === 'function' ? k(row) : row[k];
+      if (v instanceof Node) td.append(v); else td.textContent = v ?? '';
+    }
+    if (acts) {
+      const td = tr.insertCell(), box = document.createElement('div'); box.className = 'act';
+      for (const [text, fn, bad] of acts(row)) { const b = document.createElement('button'); b.className = 'sm' + (bad ? ' bad' : ''); b.textContent = text; b.onclick = fn; box.append(b); }
+      td.append(box);
+    }
+  }
+  el.append(t);
+}
+
+async function act(question, body) {
+  if (question && !confirm(question)) return;
+  try { const r = await api('/api/admin/action', body); say('Готово. Затронуто строк: ' + r.rows, true); await load(); }
+  catch (e) { say(e.message); }
+}
+
+function draw() {
+  const tag = (p) => { const s = document.createElement('span'); s.className = 'tag ' + p; s.textContent = PHASE[p] || p; return s; };
+  table($('rooms'), data.rooms, [['Комната', 'code'], ['Статус', (r) => tag(r.phase)], ['Вопрос', (r) => r.q_num + ' из ' + r.total_q, true], ['Игроков', 'players', true], ['Создана', 'created']],
+    (r) => [
+      ...(r.phase !== 'end' ? [['Закончить игру', () => act('Закончить игру в комнате ' + r.code + '?', { action: 'close_room', room: r.code })]] : []),
+      ['Удалить', () => act('Удалить комнату ' + r.code + ' со всеми игроками и ответами?', { action: 'delete_room', room: r.code }), true]]);
+
+  const f = $('roomFilter'), keep = f.value;
+  f.length = 1;
+  for (const r of data.rooms) { const o = document.createElement('option'); o.value = r.code; o.textContent = 'комната ' + r.code; f.append(o); }
+  f.value = data.rooms.some((r) => r.code === keep) ? keep : '';
+  const pl = data.room_players.filter((p) => !f.value || p.room === f.value);
+  table($('players'), pl, [['Комната', 'room'], ['Имя', 'name'], ['Очки', 'score', true], ['Зашёл', 'joined']],
+    (p) => [['Удалить игрока', () => act('Удалить «' + p.name + '» из комнаты ' + p.room + '? Его ответы тоже удалятся.', { action: 'kick_player', room: p.room, name: p.name }), true]]);
+
+  table($('leaders'), data.leaders, [['Имя', 'name'], ['Очки', 'points', true], ['Ответов', 'answers', true]],
+    (p) => [['Удалить', () => act('Удалить «' + p.name + '» из таблицы лидеров?', { action: 'delete_leader', name: p.name }), true]]);
+
+  table($('feed'), data.feed_users, [['Имя', (u) => u.name || '(без имени)'], ['Очки', 'xp', true], ['Серия', 'streak', true], ['Ответов', 'answers', true], ['С нами с', 'created']],
+    (u) => [['Удалить', () => act('Удалить ученика «' + (u.name || 'без имени') + '» и весь его прогресс?', { action: 'delete_feed_user', id: u.id }), true]]);
+}
+
+async function load() {
+  try { data = await api('/api/admin/overview'); show(true); draw(); }
+  catch (e) { if (token) say(e.message); }
+}
+
+$('login').addEventListener('submit', async (e) => {
+  e.preventDefault(); say('');
+  const fd = new FormData(e.target);
+  try {
+    const r = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ login: fd.get('login'), password: fd.get('password') }) });
+    if (!r.ok) throw new Error((await r.text()).trim());
+    token = (await r.json()).token; sessionStorage.setItem('tarih.admin', token);
+    e.target.reset(); await load();
+  } catch (err) { say(err.message); }
+});
+$('logout').onclick = () => { token = ''; sessionStorage.removeItem('tarih.admin'); show(false); say(''); };
+$('refresh').onclick = load;
+$('roomFilter').onchange = draw;
+$('resetLeaders').onclick = () => act('Сбросить ВСЮ таблицу лидеров? Это нельзя отменить.', { action: 'reset_leaders' });
+
+show(false);
+if (token) load(); else $('login').hidden = false;
+</script>

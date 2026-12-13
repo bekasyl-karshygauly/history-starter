@@ -351,6 +351,9 @@ func main() {
 		log.Fatal("не получилось прочитать данные из базы: ", err)
 	}
 	http.HandleFunc("/api/admin/upload", adminUpload)
+	http.HandleFunc("/api/admin/login", adminLogin) // админка: admin.go, страница web/admin.html
+	http.HandleFunc("/api/admin/overview", adminOverview)
+	http.HandleFunc("/api/admin/action", adminAction)
 
 	port := os.Getenv("PORT") // если порт 8080 занят, запусти с другим: PORT=8090
 	if port == "" {
