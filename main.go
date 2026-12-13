@@ -47,16 +47,24 @@ var byID = map[string]Event{} // все события по id
 var dated []Event             // события Казахстана с точным годом: для игры «Что было раньше»
 var placed []Event            // битвы, походы, находки с известным местом: для игры «Угадай где»
 
-// dataFile возвращает путь к файлу с данными. Обычно это папка data,
-// но на хостинге данные лежат отдельно от кода (в git их класть нельзя),
-// тогда папку задаёт переменная DATA_DIR, например DATA_DIR=/etc/secrets.
+// dataFile возвращает путь к файлу с данными. Обычно это папка data
+// (или папка из переменной DATA_DIR). Если файла там нет, берётся копия
+// из базы: на хостинге данные загружают через /upload.html (upload.go).
 func dataFile(name string) string {
 	dir := os.Getenv("DATA_DIR")
 	if dir == "" {
 		dir = "data"
 	}
-	return filepath.Join(dir, name)
+	p := filepath.Join(dir, name)
+	if _, err := os.Stat(p); err != nil {
+		if q := filepath.Join(dbDataDir, name); fileExists(q) {
+			return q
+		}
+	}
+	return p
 }
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 // loadEvents читает data/events.json и раскладывает события по спискам.
 func loadEvents() {
@@ -322,7 +330,6 @@ func createTables(ctx context.Context) error {
 }
 
 func main() {
-	loadEvents()
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
@@ -340,6 +347,23 @@ func main() {
 	if err = createTables(ctx); err != nil {
 		log.Fatal("не получилось создать таблицы: ", err)
 	}
+	if err = setupDataFiles(ctx); err != nil { // данные из базы: upload.go
+		log.Fatal("не получилось прочитать данные из базы: ", err)
+	}
+	http.HandleFunc("/api/admin/upload", adminUpload)
+
+	port := os.Getenv("PORT") // если порт 8080 занят, запусти с другим: PORT=8090
+	if port == "" {
+		port = "8080"
+	}
+	if !haveEvents() {
+		// Данных нет: открываем только страницу загрузки, чтобы их можно было положить.
+		log.Println("нет data/events.json. Положи history-data.zip в папку data или загрузи его на странице /upload.html")
+		http.Handle("/", http.FileServer(http.Dir("web")))
+		log.Println("Сервер ждёт данных: http://localhost:" + port + "/upload.html")
+		log.Fatal(http.ListenAndServe(":"+port, nil))
+	}
+	loadEvents()
 	if err = setupBattle(ctx); err != nil { // «Тарих Батл»: battle.go
 		log.Fatal("не получилось подготовить батл: ", err)
 	}
@@ -359,10 +383,6 @@ func main() {
 	http.HandleFunc("/api/qr", qrImage)                // QR-код для входа в комнату батла: qr.go
 	http.Handle("/", http.FileServer(http.Dir("web"))) // всё остальное — файлы из папки web
 
-	port := os.Getenv("PORT") // если порт 8080 занят, запусти с другим: PORT=8090
-	if port == "" {
-		port = "8080"
-	}
 	log.Println("Сервер слушает http://localhost:" + port)
 	log.Fatal(http.ListenAndServe(":"+port, nil))
 }

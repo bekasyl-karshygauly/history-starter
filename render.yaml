@@ -11,8 +11,8 @@ services:
         fromDatabase:
           name: tarih-db
           property: connectionString
-      - key: DATA_DIR
-        value: /etc/secrets
+      - key: ADMIN_TOKEN # пароль для /upload.html: Render придумает его сам
+        generateValue: true
 
 databases:
   - name: tarih-db
