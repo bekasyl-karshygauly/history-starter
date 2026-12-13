@@ -63,7 +63,12 @@
   async function poll() {
     let s;
     try { s = await getJSON('/api/room/state?room=' + host.room); }
-    catch (e) { if (String(e.message).includes('нет')) setup(); return; } // комнату удалили
+    catch (e) {
+      if (offline(e)) { document.getElementById('roomTag').textContent = 'Комната ' + host.room + ' · ⚠ нет связи, переподключаюсь…'; return; }
+      if (String(e.message).includes('нет')) setup(); // комнату удалили
+      return;
+    }
+    document.getElementById('roomTag').textContent = 'Комната ' + host.room;
     const key = s.phase + ':' + s.n;
     if (key !== last) { last = key; draw(s); }
     update(s);

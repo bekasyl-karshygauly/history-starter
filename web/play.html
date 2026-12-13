@@ -64,7 +64,12 @@
   async function poll() {
     let s;
     try { s = await getJSON('/api/room/state?room=' + room + '&token=' + token); }
-    catch (e) { clearInterval(timer); localStorage.removeItem('battle.' + room); enter(e.message); return; }
+    catch (e) {
+      // Сервер перезапускают или пропала сеть: игра и очки лежат в базе, просто ждём и спрашиваем снова.
+      if (offline(e)) { document.getElementById('who').textContent = '⚠ нет связи, переподключаюсь…'; return; }
+      clearInterval(timer); localStorage.removeItem('battle.' + room); enter(e.message); return; // комнаты больше нет
+    }
+    document.getElementById('who').textContent = playerName();
     if (!s.me) { clearInterval(timer); localStorage.removeItem('battle.' + room); enter(); return; } // токен устарел
     const key = s.phase + ':' + s.n + ':' + (s.me.answer ? 1 : 0);
     if (key !== last) {
@@ -82,7 +87,10 @@
     if (navigator.vibrate) navigator.vibrate(20);
     try {
       await postJSON('/api/room/answer', { room, token, n: s.n, pick: i });
-    } catch (e) { /* время вышло: сервер уже закрыл вопрос */ }
+    } catch (e) {
+      if (offline(e)) picked = -1; // ответ не дошёл до сервера: можно нажать ещё раз
+      /* иначе время вышло: сервер уже закрыл вопрос */
+    }
     poll();
   }
 

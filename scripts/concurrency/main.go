@@ -107,10 +107,18 @@ func main() {
 		tokens[i], _ = j["token"].(string)
 	}
 	call("POST", "/api/room/start", object{"room": code, "host_key": hostKey})
+	// Игроки расходятся по всем вариантам ответа (игрок i выбирает вариант i % вариантов),
+	// чтобы кто-то точно ответил верно и сравнивались настоящие очки, а не нули.
+	_, q1 := call("GET", "/api/room/state?room="+code, nil)
+	qq, _ := q1["question"].(object)
+	opts, _ := qq["options"].([]any)
+	if len(opts) == 0 {
+		opts = []any{nil}
+	}
 	var mu sync.Mutex
 	ok, rejected := 0, 0
 	parallel(2*n, func(i int) {
-		st, _ := call("POST", "/api/room/answer", object{"room": code, "token": tokens[i%n], "n": 1, "pick": 0})
+		st, _ := call("POST", "/api/room/answer", object{"room": code, "token": tokens[i%n], "n": 1, "pick": (i % n) % len(opts)})
 		mu.Lock()
 		defer mu.Unlock()
 		if st == 200 {
@@ -141,6 +149,7 @@ func main() {
 	for _, p := range players {
 		total += num(p.(object)["score"])
 	}
+	check(sumRight > 0, "кто-то ответил верно и получил очки (вариантов было %d)", len(opts))
 	check(total == sumRight, "сумма очков в таблице (%d) равна сумме очков за ответы (%d)", total, sumRight)
 
 	// ---------- 2. лента ----------
