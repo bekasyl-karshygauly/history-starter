@@ -24,13 +24,14 @@ import (
 )
 
 func adminCreds() (login, pass string) {
-	login = os.Getenv("ADMIN_LOGIN")
+	// пробелы по краям — частая ошибка при копировании в настройки хостинга
+	login = strings.TrimSpace(os.Getenv("ADMIN_LOGIN"))
 	if login == "" {
 		login = "admin"
 	}
-	pass = os.Getenv("ADMIN_PASSWORD")
+	pass = strings.TrimSpace(os.Getenv("ADMIN_PASSWORD"))
 	if pass == "" {
-		pass = os.Getenv("ADMIN_TOKEN")
+		pass = strings.TrimSpace(os.Getenv("ADMIN_TOKEN"))
 	}
 	return
 }
@@ -66,8 +67,8 @@ func adminLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "админка выключена: на сервере не задан ADMIN_PASSWORD", http.StatusForbidden)
 		return
 	}
-	okL := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(in.Login)), []byte(login)) == 1
-	okP := subtle.ConstantTimeCompare([]byte(in.Password), []byte(pass)) == 1
+	okL := subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(in.Login))), []byte(strings.ToLower(login))) == 1
+	okP := subtle.ConstantTimeCompare([]byte(strings.TrimSpace(in.Password)), []byte(pass)) == 1
 	if !okL || !okP {
 		time.Sleep(700 * time.Millisecond) // перебор паролей становится долгим
 		http.Error(w, "неверный логин или пароль", http.StatusUnauthorized)
