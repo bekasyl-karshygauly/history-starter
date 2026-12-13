@@ -334,6 +334,9 @@ func main() {
 	if err = setupFeed(ctx); err != nil { // «Лента»: feed.go
 		log.Fatal("не получилось подготовить ленту: ", err)
 	}
+	if err = setupDaily(ctx); err != nil { // «Дата дня»: daily.go
+		log.Fatal("не получилось подготовить дату дня: ", err)
+	}
 
 	http.HandleFunc("/api/order/question", orderQuestion)
 	http.HandleFunc("/api/order/answer", orderAnswer)

@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101014">
+<title>Дата дня</title>
+<link rel="stylesheet" href="style.css">
+<style>
+  body.daily { background: #101014; color: #f4f4f6; min-height: 100dvh; }
+  body.daily header { border-color: #34343f; }
+  body.daily header a, body.daily header span { color: #f4f4f6; }
+  .num { color: var(--gold); font-weight: 800; letter-spacing: 0.04em; text-transform: uppercase; font-size: 14px; }
+  .pic { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; background: #1d1d24; margin: 10px 0; }
+  .title { font-size: clamp(26px, 7vw, 34px); line-height: 1.12; font-weight: 800; letter-spacing: -0.02em; margin: 8px 0 4px; }
+  .place { color: #a9a9b6; }
+  .rows { display: grid; gap: 8px; margin: 20px 0; }
+  .row { display: grid; grid-template-columns: 1fr auto; align-items: center; padding: 12px 16px; border-radius: 12px;
+         font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; background: #1b1b22; border: 2px solid #34343f;
+         animation: flip 0.4s; }
+  .row.empty { color: #4a4a55; }
+  .row.ok { background: #123a24; border-color: var(--ok); }
+  .row.hot { background: #3d3410; border-color: #e6bf63; }
+  .row.warm { background: #3d2410; border-color: #ff8a3d; }
+  .row.cold { background: #1b1b22; border-color: #4a4a55; }
+  .row small { font-size: 15px; font-weight: 700; color: #c9c9d3; }
+  form { display: grid; grid-template-columns: 1fr auto; gap: 10px; }
+  input[type=number] { width: 100%; padding: 14px 16px; border-radius: 12px; border: 2px solid #f4f4f6; background: #101014; color: #f4f4f6;
+                       font-size: 22px; font-weight: 800; }
+  form button { padding: 0 22px; border-radius: 12px; border: 0; background: var(--blue); color: #fff; font-weight: 800; cursor: pointer; }
+  .legend { color: #8a8a96; font-size: 14px; margin-top: 10px; }
+  .end { margin-top: 18px; padding: 18px; border-radius: 14px; background: #1b1b22; }
+  .end h2 { margin: 0 0 6px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; margin: 14px 0; }
+  .stats b { display: block; font-size: 28px; }
+  .stats span { color: #a9a9b6; font-size: 13px; }
+  .share { width: 100%; padding: 16px; border-radius: 12px; border: 0; background: var(--ok); color: #fff; font-weight: 800; font-size: 18px; cursor: pointer; }
+  .next { text-align: center; color: #a9a9b6; margin-top: 12px; font-variant-numeric: tabular-nums; }
+  .err { color: #ff8a80; min-height: 1.5em; }
+  @keyframes flip { from { transform: rotateX(90deg); } }
+</style>
+<body class="daily">
+<header><a href="/">История</a><span id="who"></span></header>
+<main>
+  <div class="num" id="num">Дата дня</div>
+  <img class="pic" id="pic" alt="" hidden>
+  <h1 class="title" id="title">Загружаю…</h1>
+  <div class="place" id="place"></div>
+
+  <div class="rows" id="rows"></div>
+
+  <form id="form" autocomplete="off">
+    <input id="year" type="number" inputmode="numeric" min="1" max="2030" placeholder="В каком году?" required>
+    <button>Проверить</button>
+  </form>
+  <p class="err" id="err"></p>
+  <p class="legend">🟩 угадал · 🟨 до 10 лет · 🟧 до 50 лет · ⬜ дальше. Стрелка показывает, куда двигаться.</p>
+
+  <div class="end" id="end" hidden>
+    <h2 id="endTitle"></h2>
+    <p id="endText" class="place"></p>
+    <div class="stats">
+      <div><b id="sPlayed">0</b><span>сыграно</span></div>
+      <div><b id="sWon">0</b><span>угадано</span></div>
+      <div><b id="sStreak">0</b><span>🔥 дней подряд</span></div>
+    </div>
+    <button class="share" id="share">Поделиться результатом</button>
+    <p class="next" id="next"></p>
+  </div>
+</main>
+<script src="app.js"></script>
+<script>
+  requireName();
+  const $ = (id) => document.getElementById(id);
+  let token = localStorage.getItem('feed.token') || '';
+  let state = null;
+  const HEAT = { ok: '🟩', hot: '🟨', warm: '🟧', cold: '⬜' };
+  const DIR = { up: '⬆️ позже', down: '⬇️ раньше', ok: '✅' };
+
+  function render(s) {
+    state = s;
+    $('num').textContent = 'Дата дня #' + s.number;
+    $('title').textContent = s.title;
+    $('place').textContent = s.place ? '📍 ' + s.place : '';
+    if (s.image) { $('pic').src = s.image; $('pic').hidden = false; $('pic').onerror = () => ($('pic').hidden = true); }
+
+    const rows = $('rows');
+    rows.textContent = '';
+    for (let i = 0; i < s.tries; i++) {
+      const g = s.guesses[i];
+      const row = document.createElement('div');
+      const year = document.createElement('span');
+      const hint = document.createElement('small');
+      if (g) {
+        row.className = 'row ' + g.heat;
+        year.textContent = g.year;
+        hint.textContent = DIR[g.dir];
+      } else {
+        row.className = 'row empty';
+        year.textContent = '····';
+      }
+      row.append(year, hint);
+      rows.append(row);
+    }
+
+    $('form').hidden = s.finished;
+    $('end').hidden = !s.finished;
+    if (s.finished) {
+      $('endTitle').textContent = s.solved ? '🎉 Угадал с ' + s.guesses.length + '-й попытки!' : 'Не угадал. Это был ' + s.answer.year + ' год';
+      $('endText').textContent = s.answer.date + '. ' + (s.answer.text || '');
+      $('sPlayed').textContent = s.stats.played;
+      $('sWon').textContent = s.stats.won;
+      $('sStreak').textContent = s.stats.streak;
+      tickNext();
+    }
+  }
+
+  // Текст для отправки: только цвета и стрелки, без годов — чтобы не подсказать друзьям ответ.
+  function shareText() {
+    const s = state;
+    const lines = s.guesses.map((g) => HEAT[g.heat] + (g.dir === 'up' ? '⬆️' : g.dir === 'down' ? '⬇️' : ''));
+    return 'Тарих: Дата дня #' + s.number + ' ' + (s.solved ? s.guesses.length : 'X') + '/' + s.tries +
+      (s.stats.streak > 1 ? '  🔥' + s.stats.streak : '') + '\n' + lines.join('\n') + '\n' + location.origin + '/daily.html';
+  }
+
+  $('share').onclick = async () => {
+    const text = shareText();
+    try {
+      if (navigator.share) { await navigator.share({ text }); return; }
+      await navigator.clipboard.writeText(text);
+      $('share').textContent = 'Скопировано! Вставь в чат';
+    } catch (e) { /* человек закрыл окно «Поделиться» */ }
+  };
+
+  // Сколько осталось до новой загадки: полночь по времени Казахстана (UTC+5).
+  function tickNext() {
+    const now = Date.now();
+    const kz = new Date(now + 5 * 3600e3);
+    const midnight = Date.UTC(kz.getUTCFullYear(), kz.getUTCMonth(), kz.getUTCDate() + 1) - 5 * 3600e3;
+    const left = Math.max(0, midnight - now);
+    const hh = String(Math.floor(left / 3600e3)).padStart(2, '0');
+    const mm = String(Math.floor(left / 60e3) % 60).padStart(2, '0');
+    const ss = String(Math.floor(left / 1e3) % 60).padStart(2, '0');
+    $('next').textContent = 'Новая дата через ' + hh + ':' + mm + ':' + ss;
+  }
+  setInterval(() => state && state.finished && tickNext(), 1000);
+
+  $('form').onsubmit = async (e) => {
+    e.preventDefault();
+    $('err').textContent = '';
+    try {
+      render(await postJSON('/api/daily/guess', { token, year: Number($('year').value) }));
+      $('year').value = '';
+      if (navigator.vibrate) navigator.vibrate(state.solved ? [40, 40, 120] : 25);
+    } catch (err) { $('err').textContent = err.message; }
+  };
+
+  (async () => {
+    // Тот же ученик, что и в ленте: очки за угаданную дату идут в общий уровень.
+    const hello = await postJSON('/api/feed/hello', { token, name: playerName() });
+    token = hello.token;
+    localStorage.setItem('feed.token', token);
+    render(await getJSON('/api/daily?token=' + token));
+  })().catch((e) => ($('title').textContent = 'Не получилось загрузить: ' + e.message));
+</script>
+</body>
+</html>
