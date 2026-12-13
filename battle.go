@@ -131,7 +131,7 @@ var (
 // readJSON читает файл из папки data. Если файла нет, возвращает false:
 // игра тогда просто обойдётся без этого типа вопросов.
 func readJSON(name string, v any) bool {
-	raw, err := os.ReadFile("data/" + name)
+	raw, err := os.ReadFile(dataFile(name))
 	if err != nil {
 		log.Printf("батл: нет data/%s, вопросы на его основе отключены", name)
 		return false
@@ -146,7 +146,7 @@ func readJSON(name string, v any) bool {
 // explainZero печатает, какие поля на самом деле есть в первой записи файла.
 // Если в логе вышел 0, сравни этот список с тегами `json:"..."` в структурах выше.
 func explainZero(what, name string, need ...string) {
-	raw, err := os.ReadFile("data/" + name)
+	raw, err := os.ReadFile(dataFile(name))
 	if err != nil {
 		return // про отсутствие файла readJSON уже написал
 	}

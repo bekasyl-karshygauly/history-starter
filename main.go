@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -46,9 +47,20 @@ var byID = map[string]Event{} // все события по id
 var dated []Event             // события Казахстана с точным годом: для игры «Что было раньше»
 var placed []Event            // битвы, походы, находки с известным местом: для игры «Угадай где»
 
+// dataFile возвращает путь к файлу с данными. Обычно это папка data,
+// но на хостинге данные лежат отдельно от кода (в git их класть нельзя),
+// тогда папку задаёт переменная DATA_DIR, например DATA_DIR=/etc/secrets.
+func dataFile(name string) string {
+	dir := os.Getenv("DATA_DIR")
+	if dir == "" {
+		dir = "data"
+	}
+	return filepath.Join(dir, name)
+}
+
 // loadEvents читает data/events.json и раскладывает события по спискам.
 func loadEvents() {
-	raw, err := os.ReadFile("data/events.json")
+	raw, err := os.ReadFile(dataFile("events.json"))
 	if err != nil {
 		log.Fatal("не нашёл data/events.json. Запускай сервер из папки history-starter. Если папка data пустая, скачай history-data.zip со страницы хакатона и распакуй туда: ", err)
 	}

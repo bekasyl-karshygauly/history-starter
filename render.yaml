@@ -1,0 +1,20 @@
+# Render Blueprint: сайт + база PostgreSQL одной кнопкой.
+# Как запустить: DEPLOY.md
+services:
+  - type: web
+    name: tarih
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: tarih-db
+          property: connectionString
+      - key: DATA_DIR
+        value: /etc/secrets
+
+databases:
+  - name: tarih-db
+    plan: free
+    databaseName: history
