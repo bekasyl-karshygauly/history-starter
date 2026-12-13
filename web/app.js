@@ -7,7 +7,7 @@ function playerName() {
 
 // Если имени нет, отправляем на главную, где его спрашивают.
 function requireName() {
-  if (!playerName()) location.href = '/';
+  if (!playerName()) location.href = '/games.html';
   const tag = document.getElementById('who');
   if (tag) tag.textContent = playerName();
 }
